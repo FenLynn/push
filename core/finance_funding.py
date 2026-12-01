@@ -6,6 +6,7 @@ without re-downloading history. Never join different dates or fill missing flows
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import logging
 import math
@@ -252,6 +253,44 @@ class FundingCollector:
         self.query("""CREATE TABLE IF NOT EXISTS finance_funding_retry (
             source TEXT NOT NULL, date TEXT NOT NULL, failures INTEGER NOT NULL, retry_at TEXT NOT NULL,
             PRIMARY KEY(source,date))""")
+        self.query("CREATE TABLE IF NOT EXISTS finance_funding_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+
+    def state(self, key, value=None):
+        if value is not None:
+            self.query("INSERT INTO finance_funding_state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [key, value])
+            return value
+        rows = self.query("SELECT value FROM finance_funding_state WHERE key=?", [key])
+        return rows[0]["value"] if rows else ""
+
+    def export_snapshot(self, kv_client, report):
+        """One compact public-data snapshot; D1 remains the durable source of truth.
+
+        Publish atomically to a single key, only when data/coverage changed. A
+        failed export leaves the previous good snapshot and is retried next run.
+        No credentials, portfolio or personal data are included.
+        """
+        if not kv_client or not kv_client.enabled:
+            return {"status": "unconfigured"}
+        series = []
+        rows = self.query("SELECT * FROM data_series WHERE domain='finance' AND group_name='fundflow' ORDER BY id")
+        observations = defaultdict(list)
+        for row in self.query("SELECT series_id,observed_on,value FROM data_observations WHERE resolution='daily' AND series_id LIKE 'finance.fundflow.all.%' ORDER BY observed_on"):
+            observations[row["series_id"]].append([row["observed_on"], row["value"]])
+        for row in rows:
+            series.append({key: row.get(key, "") for key in ("id", "domain", "label", "location", "metric", "frequency", "unit", "source", "quality")} |
+                          {"group": "fundflow", "points": observations[row["id"]]})
+        payload = {"version": 1, "through": report["through"], "coverage": report["coverage"], "tradingDays": report["tradingDays"], "series": series}
+        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        if self.state("snapshot_hash") == digest:
+            return {"status": "unchanged", "series": len(series)}
+        envelope = json.dumps({"generatedAt": _iso_now(), "revision": digest, "payload": payload}, ensure_ascii=False, separators=(",", ":"))
+        result = kv_client.put("dashboard:funding:v1", envelope)
+        if not result.get("success"):
+            self.log.warning("Funding KV snapshot unavailable; D1 and old snapshot retained")
+            return {"status": "retry"}
+        self.state("snapshot_hash", digest)
+        return {"status": "updated", "series": len(series), "bytes": len(envelope.encode("utf-8"))}
 
     def save_raw(self, source, records, now):
         for offset in range(0, len(records), 20):
@@ -261,20 +300,31 @@ class FundingCollector:
                        ",".join(["(?,?,?,?)"] * len(batch)) +
                        " ON CONFLICT(source,date) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at", params)
 
-    def run(self, through, budget=16, years=3):
+    def run(self, through, budget=8, years=3, force_refresh=False, kv_client=None):
         self.initialize()
         now = _iso_now()
         start = (dt.date.fromisoformat(through) - dt.timedelta(days=366 * years)).isoformat()
         raw = defaultdict(dict)
+        fetched = {}
         for row in self.query("SELECT * FROM finance_funding_raw WHERE date >= ?", [start]):
             raw[row["source"]][row["date"]] = json.loads(row["payload"])
+            fetched[(row["source"], row["date"])] = row["fetched_at"]
+        midnight = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+        needs_refresh = lambda source, date: force_refresh or fetched.get((source, date), "") < midnight
         errors = []
         try:
-            calendar = self.public.margin_calendar(start, through)
+            calendar_start = self.state("calendar_start")
+            # The complete calendar is acquired once. Afterwards only recent
+            # published dates are requested, including a small revision window.
+            recent_start = (dt.date.fromisoformat(max(raw["margin_sh"])) - dt.timedelta(days=7)).isoformat() if raw["margin_sh"] else start
+            fetch_start = max(start, recent_start) if calendar_start and calendar_start <= start else start
+            calendar = self.public.margin_calendar(fetch_start, through)
             calendar = {date: value for date, value in calendar.items() if start <= date <= through}
             self.save_raw("margin_sh", {date: value for date, value in calendar.items()
                                         if raw["margin_sh"].get(date) != value}, now)
             raw["margin_sh"].update(calendar)
+            if fetch_start == start:
+                self.state("calendar_start", start)
         except Exception as exc:
             errors.append("margin_sh")
             self.log.warning("margin_sh: %s", exc)
@@ -285,8 +335,9 @@ class FundingCollector:
         for source in ("etf_sh", "etf_sz", "margin_sz", "cap"):
             consecutive_errors = 0
             missing = [date for date in reversed(dates) if date not in raw[source]]
-            # Always refresh the latest three published dates (SZSE says next morning is final).
-            refresh = [date for date in dates[-3:] if date in raw[source]]
+            # Once a day, recheck three published dates for source corrections.
+            # Backfill rounds do not repeatedly fetch the same recent data.
+            refresh = [date for date in dates[-3:] if date in raw[source] and needs_refresh(source, date)]
             candidates = refresh + missing
             used = 0
             for date in candidates:
@@ -316,7 +367,7 @@ class FundingCollector:
         for code in ETF_NAMES:
             source = f"nav_{code}"
             share_source = "etf_sz" if code == "159919" else "etf_sh"
-            needed = [date for date in raw[share_source] if date not in raw[source] or date in dates[-3:]]
+            needed = [date for date in raw[share_source] if date not in raw[source] or date in dates[-3:] and needs_refresh(source, date)]
             if not needed:
                 continue
             try:
@@ -378,4 +429,5 @@ class FundingCollector:
         self.query("DELETE FROM finance_funding_raw WHERE date < ?", [cutoff])
         self.query("DELETE FROM finance_funding_retry WHERE date < ?", [start])
         self.query("DELETE FROM data_observations WHERE observed_on < ? AND series_id IN (SELECT id FROM data_series WHERE group_name='fundflow')", [cutoff])
+        report["snapshot"] = self.export_snapshot(kv_client, report)
         return report

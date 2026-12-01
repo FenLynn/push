@@ -142,7 +142,7 @@ from scripts.collect_funding import AuditDatabase
         self.assertEqual(unchanged["changed"], 0)
         count = client.db.execute("SELECT count(*) FROM data_observations").fetchone()[0]
         public.failed = {"margin_sz", "etf_sh"}
-        failed = collector.run(dates[-1], budget=4)
+        failed = collector.run(dates[-1], budget=4, force_refresh=True)
         self.assertTrue(failed["errors"])
         self.assertEqual(client.db.execute("SELECT count(*) FROM data_observations").fetchone()[0], count)
         self.assertEqual(failed["changed"], 0)
@@ -162,12 +162,36 @@ from scripts.collect_funding import AuditDatabase
         collector = FundingCollector(client, public)
         collector.run(dates[-1], budget=25)
         raw["etf_sh"][dates[-1]]["510050"] *= 2
-        report = collector.run(dates[-1], budget=25)
+        report = collector.run(dates[-1], budget=25, force_refresh=True)
         self.assertGreater(report["changed"], 0)
         row = client.db.execute("SELECT value FROM data_observations WHERE series_id=? AND observed_on=?", ("finance.fundflow.all.basket_flow", dates[-1])).fetchone()
         self.assertIsNotNone(row)
         alert = client.db.execute("SELECT value FROM data_observations WHERE series_id=? AND observed_on=?", ("finance.fundflow.all.etf_510050_share_alert", dates[-1])).fetchone()
         self.assertEqual(alert[0], 1)
+
+    def test_daily_cache_and_atomic_kv_snapshot(self):
+        dates, raw = sample(25)
+        public, client = FixturePublic(raw), SQLiteClient()
+        class KV:
+            enabled = True
+            calls = []
+            def put(self, key, value):
+                self.calls.append((key, json.loads(value)))
+                return {"success": True}
+        kv = KV()
+        collector = FundingCollector(client, public)
+        first = collector.run(dates[-1], budget=25, kv_client=kv)
+        self.assertEqual(first["snapshot"]["status"], "updated")
+        public.calls.clear()
+        again = collector.run(dates[-1], budget=25, kv_client=kv)
+        self.assertEqual(public.calls, [], "same-day runs must not refetch already cached dates")
+        self.assertEqual(again["snapshot"]["status"], "unchanged")
+        self.assertEqual(len(kv.calls), 1)
+        self.assertEqual(kv.calls[0][0], "dashboard:funding:v1")
+        snapshot = kv.calls[0][1]["payload"]
+        cap = next(row for row in snapshot["series"] if row["metric"] == "sse_total")
+        self.assertEqual(len(cap["points"]), 25)
+        self.assertEqual(cap["points"][0], [dates[0], 100000])
 
 
 if __name__ == "__main__":
