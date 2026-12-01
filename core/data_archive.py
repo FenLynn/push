@@ -434,7 +434,7 @@ class DataArchive:
                        MAX(o.source_date), 'rollup', MAX(o.collected_at)
                 FROM data_observations o
                 JOIN data_series s ON s.id = o.series_id
-                WHERE s.domain = ? AND o.resolution = 'daily' AND o.observed_on < ?
+                WHERE s.domain = ? AND s.group_name <> 'fundflow' AND o.resolution = 'daily' AND o.observed_on < ?
                 GROUP BY o.series_id, substr(o.observed_on, 1, 7)
                 ON CONFLICT(series_id, observed_on, resolution) DO UPDATE SET
                   value=excluded.value, source_date=excluded.source_date,
@@ -446,7 +446,7 @@ class DataArchive:
                 """
                 DELETE FROM data_observations
                 WHERE resolution='daily' AND observed_on < ?
-                  AND series_id IN (SELECT id FROM data_series WHERE domain = ?)
+                  AND series_id IN (SELECT id FROM data_series WHERE domain = ? AND group_name <> 'fundflow')
                 """,
                 [cutoff, domain],
             )

@@ -20,6 +20,12 @@ on:
         default: ""
 
 jobs:
+  funding:
+    # Existing central scheduler: 07:00 / 12:30 / 20:00 full finance runs.
+    # Fast quote/news-only dispatches do not refetch exchange history.
+    if: github.event_name != 'push' && (inputs.indicators == '' || inputs.indicators == 'fundflow')
+    uses: ./.github/workflows/finance-funding.yml
+    secrets: inherit
   run:
     runs-on: ubuntu-latest
     steps:
