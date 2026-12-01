@@ -300,10 +300,32 @@ class FundingCollector:
                        ",".join(["(?,?,?,?)"] * len(batch)) +
                        " ON CONFLICT(source,date) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at", params)
 
+    def save_observations(self, rows):
+        # A bound JSON array avoids D1's 100-parameter ceiling without hundreds
+        # of small HTTP writes. Each bounded batch is one atomic SQL statement.
+        # https://developers.cloudflare.com/d1/sql-api/query-json/
+        for offset in range(0, len(rows), 500):
+            batch = [[row[key] for key in ("series_id", "observed_on", "resolution", "value", "source_date", "quality", "collected_at")]
+                     for row in rows[offset:offset + 500]]
+            self.query("""INSERT INTO data_observations
+                (series_id,observed_on,resolution,value,source_date,quality,collected_at)
+                SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),
+                       json_extract(value,'$[3]'),json_extract(value,'$[4]'),json_extract(value,'$[5]'),json_extract(value,'$[6]')
+                FROM json_each(?) WHERE true
+                ON CONFLICT(series_id,observed_on,resolution) DO UPDATE SET
+                    value=excluded.value,source_date=excluded.source_date,
+                    quality=excluded.quality,collected_at=excluded.collected_at
+                WHERE data_observations.value IS NOT excluded.value
+                   OR data_observations.source_date IS NOT excluded.source_date
+                   OR data_observations.quality IS NOT excluded.quality""",
+                [json.dumps(batch, ensure_ascii=False, separators=(",", ":"), allow_nan=False)])
+        return len(rows)
+
     def run(self, through, budget=8, years=3, force_refresh=False, kv_client=None):
         self.initialize()
         now = _iso_now()
-        start = (dt.date.fromisoformat(through) - dt.timedelta(days=366 * years)).isoformat()
+        # Extra warm-up covers 20-trading-day rolling metrics at the left edge.
+        start = (dt.date.fromisoformat(through) - dt.timedelta(days=366 * years + 45)).isoformat()
         raw = defaultdict(dict)
         fetched = {}
         for row in self.query("SELECT * FROM finance_funding_raw WHERE date >= ?", [start]):
@@ -334,6 +356,7 @@ class FundingCollector:
         retries = {(row["source"], row["date"]): row for row in self.query("SELECT * FROM finance_funding_retry")}
         for source in ("etf_sh", "etf_sz", "margin_sz", "cap"):
             consecutive_errors = 0
+            pending = {}
             missing = [date for date in reversed(dates) if date not in raw[source]]
             # Once a day, recheck three published dates for source corrections.
             # Backfill rounds do not repeatedly fetch the same recent data.
@@ -349,10 +372,14 @@ class FundingCollector:
                 used += 1
                 try:
                     value = self.public.day(source, date)
-                    self.save_raw(source, {date: value}, now)
+                    pending[date] = value
+                    if len(pending) >= 20:
+                        self.save_raw(source, pending, now)
+                        pending.clear()
                     raw[source][date] = value
                     consecutive_errors = 0
-                    self.query("DELETE FROM finance_funding_retry WHERE source=? AND date=?", [source, date])
+                    if retry:
+                        self.query("DELETE FROM finance_funding_retry WHERE source=? AND date=?", [source, date])
                 except Exception as exc:
                     errors.append(f"{source}:{date}")
                     count = int(retry.get("failures", 0)) + 1
@@ -362,6 +389,8 @@ class FundingCollector:
                     consecutive_errors += 1
                     if consecutive_errors >= 3:
                         break  # Source outage: don't spend the whole run timing out every historical date.
+            if pending:
+                self.save_raw(source, pending, now)
         # Fetch NAV only for the share-history window already acquired, not 8 full histories every run.
         nav_errors = 0
         for code in ETF_NAMES:
@@ -406,7 +435,7 @@ class FundingCollector:
                 if existing.get((sid, date)) != (value, spec["quality"]):
                     observations.append({"series_id": sid, "observed_on": date, "resolution": "daily", "value": value,
                                          "source_date": date, "quality": spec["quality"], "collected_at": now})
-        saved = self.archive._upsert_observations(observations)
+        saved = self.save_observations(observations)
         if saved != len(observations):
             raise RuntimeError("Incomplete funding write; next run will retry")
         # A source revision can invalidate an earlier estimate (e.g. a split).
@@ -422,7 +451,7 @@ class FundingCollector:
             if date <= dates[-1] and date not in values.get(metric, {}):
                 self.query("DELETE FROM data_observations WHERE series_id=? AND observed_on=? AND resolution='daily'", [sid, date])
                 removed += 1
-        report = {"through": dates[-1], "tradingDays": len(dates), "coverage": {key: len(raw[key]) for key in ("etf_sh", "etf_sz", "margin_sz", "cap")}, "changed": saved, "retracted": removed, "errors": errors}
+        report = {"through": dates[-1], "tradingDays": len(dates), "coverage": {key: len(raw[key]) for key in ("etf_sh", "etf_sz", "margin_sz", "cap", *[f"nav_{code}" for code in ETF_NAMES])}, "changed": saved, "retracted": removed, "errors": errors}
         self.archive.record_run("finance", "fundflow", "partial" if errors else "success", saved, json.dumps(report, ensure_ascii=False))
         # Keep daily history (not monthly averages of flows) for up to ten years.
         cutoff = (dt.date.fromisoformat(through) - dt.timedelta(days=3660)).isoformat()

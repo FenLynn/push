@@ -193,6 +193,25 @@ from scripts.collect_funding import AuditDatabase
         self.assertEqual(len(cap["points"]), 25)
         self.assertEqual(cap["points"][0], [dates[0], 100000])
 
+    def test_backfill_batches_and_covers_nav_before_completion(self):
+        dates, raw = sample(60)
+        public, client = FixturePublic(raw), SQLiteClient()
+        calls = []
+        query = client.query
+        def recorded(sql, params=None):
+            calls.append(sql)
+            return query(sql, params)
+        client.query = recorded
+        collector = FundingCollector(client, public)
+        report = collector.run(dates[-1], budget=60)
+        self.assertEqual(report["coverage"]["nav_510300"], 60)
+        self.assertLessEqual(sum('INSERT INTO finance_funding_raw' in sql for sql in calls), 40)
+        self.assertLess(sum('INSERT INTO data_observations' in sql for sql in calls), 12)
+        self.assertEqual(client.db.execute("SELECT value FROM data_observations WHERE series_id=? ORDER BY observed_on DESC LIMIT 1", ("finance.fundflow.all.margin_balance",)).fetchone()[0], 1677)
+        del raw["nav_510050"][dates[0]]
+        fresh = FundingCollector(SQLiteClient(), FixturePublic(raw)).run(dates[-1], budget=60)
+        self.assertLess(fresh["coverage"]["nav_510050"], fresh["tradingDays"])
+
 
 if __name__ == "__main__":
     unittest.main()
