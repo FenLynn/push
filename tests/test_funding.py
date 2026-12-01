@@ -5,7 +5,7 @@ import subprocess
 import sys
 import unittest
 
-from core.finance_funding import (ETF_NAMES, FundingCollector, PublicFundingClient, derive_observations,
+from core.finance_funding import (ETF_NAMES, FundingCollector, FundingWriteQuotaExceeded, PublicFundingClient, derive_observations,
     parse_sse_etf, parse_szse_etf, parse_szse_margin, parse_cap)
 from core.data_archive import DataArchive
 
@@ -59,6 +59,12 @@ class FixturePublic:
 
 
 class FundingTests(unittest.TestCase):
+    def test_write_quota_has_explicit_deferred_failure(self):
+        client = SQLiteClient()
+        client.query = lambda *args: {"success": False, "error": "Your account has exceeded D1's free tier daily row write limit."}
+        with self.assertRaises(FundingWriteQuotaExceeded):
+            FundingCollector(client).query("SELECT 1")
+
     def test_collector_does_not_import_full_finance_or_template_stack(self):
         code = '''
 import importlib.abc, sys
@@ -175,6 +181,8 @@ from scripts.collect_funding import AuditDatabase
         class KV:
             enabled = True
             calls = []
+            def get(self, key):
+                return {"success": True, "value": json.dumps(self.calls[-1][1])} if self.calls else {"success": False, "error": "not found"}
             def put(self, key, value):
                 self.calls.append((key, json.loads(value)))
                 return {"success": True}
@@ -192,6 +200,17 @@ from scripts.collect_funding import AuditDatabase
         cap = next(row for row in snapshot["series"] if row["metric"] == "sse_total")
         self.assertEqual(len(cap["points"]), 25)
         self.assertEqual(cap["points"][0], [dates[0], 100000])
+
+        # D1 catches up after quota recovery: a shorter archive must retain KV's
+        # older prefix, but a deliberate interior deletion must stay deleted.
+        client.db.execute("DELETE FROM data_observations WHERE observed_on < ?", (dates[5],))
+        client.db.execute("DELETE FROM data_observations WHERE series_id='finance.fundflow.all.sse_total' AND observed_on=?", (dates[10],))
+        client.db.commit()
+        report = collector.export_snapshot(kv, first)
+        self.assertEqual(report["status"], "updated")
+        cap = next(row for row in kv.calls[-1][1]["payload"]["series"] if row["metric"] == "sse_total")
+        self.assertEqual(cap["points"][0], [dates[0], 100000])
+        self.assertNotIn(dates[10], [p[0] for p in cap["points"]])
 
     def test_backfill_batches_and_covers_nav_before_completion(self):
         dates, raw = sample(60)

@@ -28,6 +28,7 @@ Thumbs.db
 /logs/
 /archive/
 /backups/
+/artifacts/
 *.csv
 *.xlsx
 *.h5

@@ -232,6 +232,10 @@ def derive_observations(raw):
     return {key: value for key, value in values.items() if value}, specs
 
 
+class FundingWriteQuotaExceeded(RuntimeError):
+    """No retry until the provider's daily quota resets; keep the good KV copy."""
+
+
 class FundingCollector:
     def __init__(self, client, public=None):
         self.client, self.public = client, public or PublicFundingClient()
@@ -241,6 +245,8 @@ class FundingCollector:
     def query(self, sql, params=None):
         result = self.client.query(sql, params or [])
         if not result.get("success"):
+            if "daily row write limit" in str(result.get("error", "")).lower():
+                raise FundingWriteQuotaExceeded("D1 daily row write limit; resume on the next scheduled run after midnight UTC")
             raise RuntimeError("Funding archive write/read failed")
         return _query_rows(result)
 
@@ -279,6 +285,22 @@ class FundingCollector:
         for row in rows:
             series.append({key: row.get(key, "") for key in ("id", "domain", "label", "location", "metric", "frequency", "unit", "source", "quality")} |
                           {"group": "fundflow", "points": observations[row["id"]]})
+        # A public-data backfill may reach KV before D1's free daily write
+        # allowance resets. Retain only the older prefix; never fill interior
+        # gaps that could be deliberate source corrections/retractions.
+        previous = kv_client.get("dashboard:funding:v1")
+        if not previous.get("success") and previous.get("error") != "not found":
+            return {"status": "retry", "reason": "previous snapshot unavailable"}
+        if previous.get("success"):
+            try:
+                older = {row["id"]: row for row in json.loads(previous["value"])["payload"]["series"]}
+                for row in series:
+                    points = row["points"]
+                    prefix = [point for point in older.get(row["id"], {}).get("points", [])
+                              if not points or point[0] < points[0][0]]
+                    row["points"] = prefix + points
+            except (KeyError, TypeError, ValueError):
+                return {"status": "retry", "reason": "previous snapshot invalid"}
         payload = {"version": 1, "through": report["through"], "coverage": report["coverage"], "tradingDays": report["tradingDays"], "series": series}
         raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()

@@ -10,11 +10,12 @@ class CloudflareKVClient:
 
     API_BASE = "https://api.cloudflare.com/client/v4"
 
-    def __init__(self, account_id=None, namespace_id=None, api_token=None):
+    def __init__(self, account_id=None, namespace_id=None, api_token=None, timeout_seconds=20):
         self.logger = logging.getLogger('Push.Core.KV')
         self.account_id = account_id or os.getenv('CLOUDFLARE_KV_ACCOUNT_ID')
         self.namespace_id = namespace_id or os.getenv('CLOUDFLARE_KV_NAMESPACE_ID')
         self.api_token = api_token or os.getenv('CLOUDFLARE_KV_API_TOKEN')
+        self.timeout_seconds = max(10, min(120, int(timeout_seconds)))
         self.enabled = all([self.account_id, self.namespace_id, self.api_token])
 
         if not self.enabled:
@@ -36,7 +37,7 @@ class CloudflareKVClient:
                 url,
                 headers=headers,
                 data=str(value).encode('utf-8'),
-                timeout=20,
+                timeout=self.timeout_seconds,
                 proxies={'http': None, 'https': None}
             )
             payload = response.json()
@@ -62,7 +63,7 @@ class CloudflareKVClient:
             response = requests.get(
                 url,
                 headers=headers,
-                timeout=20,
+                timeout=self.timeout_seconds,
                 proxies={'http': None, 'https': None}
             )
             if response.status_code == 200:
