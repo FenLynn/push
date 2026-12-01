@@ -1,4 +1,4 @@
-"""Low-frequency public exchange funding archive. No investor-identity inference.
+"""Standalone public exchange funding archive. No investor-identity inference.
 
 Raw records are kept independently of chart observations so gaps can be repaired
 without re-downloading history. Never join different dates or fill missing flows.

@@ -1,9 +1,11 @@
 import datetime as dt
 import json
 import sqlite3
+import subprocess
+import sys
 import unittest
 
-from sources.finance.funding import (ETF_NAMES, FundingCollector, PublicFundingClient, derive_observations,
+from core.finance_funding import (ETF_NAMES, FundingCollector, PublicFundingClient, derive_observations,
     parse_sse_etf, parse_szse_etf, parse_szse_margin, parse_cap)
 from core.data_archive import DataArchive
 
@@ -57,6 +59,20 @@ class FixturePublic:
 
 
 class FundingTests(unittest.TestCase):
+    def test_collector_does_not_import_full_finance_or_template_stack(self):
+        code = '''
+import importlib.abc, sys
+class BlockHeavy(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path, target=None):
+        if fullname.split('.')[0] in {'sources', 'jinja2', 'matplotlib', 'akshare'}:
+            raise ModuleNotFoundError('Heavy import forbidden: ' + fullname)
+sys.meta_path.insert(0, BlockHeavy())
+from core.finance_funding import FundingCollector
+from scripts.collect_funding import AuditDatabase
+'''
+        result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_nav_honors_server_page_size_not_request_size(self):
         public = PublicFundingClient()
         calls = []

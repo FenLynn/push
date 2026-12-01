@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
     paths:
-      - sources/finance/funding.py
+      - core/finance_funding.py
       - scripts/collect_funding.py
       - .github/workflows/finance-funding.yml
   workflow_dispatch:
