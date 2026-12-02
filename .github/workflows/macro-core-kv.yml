@@ -1,0 +1,32 @@
+name: "Finance: Core macro KV archive"
+on:
+  push:
+    branches: [main]
+    paths:
+      - core/macro_core_kv.py
+      - core/macro_core_sources.py
+      - core/kv_client.py
+      - scripts/collect_macro_core.py
+      - tests/test_macro_core_kv.py
+      - .github/workflows/macro-core-kv.yml
+  workflow_dispatch:
+  workflow_call:
+concurrency:
+  group: macro-core-kv-single-writer
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ./.github/actions/load-dotenv
+        with:
+          env_text: ${{ secrets.PUSH_ENV_FILE }}
+      - run: pip install requests==2.32.5 beautifulsoup4==4.14.3 pandas==2.2.3 openpyxl==3.1.5 xlrd==2.0.2 python-dotenv==1.1.1
+      - run: python -m unittest discover -s tests -p test_macro_core_kv.py
+      - name: Incrementally collect official releases (KV only, no D1)
+        run: python scripts/collect_macro_core.py

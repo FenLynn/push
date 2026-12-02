@@ -20,6 +20,12 @@ on:
         default: ""
 
 jobs:
+  macro-core-kv:
+    # Reuse the existing 07:00 / 12:30 / 20:00 full-finance dispatches.
+    # This independent job never imports the legacy D1 collector or slot claim.
+    if: github.event_name != 'push' && inputs.indicators == ''
+    uses: ./.github/workflows/macro-core-kv.yml
+    secrets: inherit
   funding:
     # Existing central scheduler: 07:00 / 12:30 / 20:00 full finance runs.
     # Fast quote/news-only dispatches do not refetch exchange history.

@@ -1,0 +1,212 @@
+"""Public macro archive stored exclusively in Workers KV; no SQL/D1 dependency.
+
+One serialized writer publishes immutable releases and year shards before a small
+manifest. No TTL and no destructive pruning. Old shard revisions remain readable.
+"""
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import hashlib
+import json
+import math
+import re
+import time
+
+KEY = 'dashboard:macro-core:v1'
+PREFIX = 'macro:core:v1'
+GROUPS = {'policyfunds', 'creditstructure', 'industryprofit', 'fxflows'}
+
+
+def packed(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
+def digest(value):
+    return hashlib.sha256(packed(value).encode()).hexdigest()
+
+
+def utc_now():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
+
+
+class MemoryKV:
+    enabled = True
+
+    def __init__(self):
+        self.values, self.writes = {}, []
+
+    def get(self, key):
+        return {'success': True, 'value': self.values[key]} if key in self.values else {'success': False, 'error': 'not found'}
+
+    def put(self, key, value):
+        self.values[key] = value
+        self.writes.append(key)
+        return {'success': True}
+
+
+class MacroKVArchive:
+    def __init__(self, kv, now=None):
+        if not kv.enabled:
+            raise RuntimeError('KV credentials are required; no database fallback')
+        self.kv, self.now = kv, now or utc_now()
+        self.original = self.read(KEY) or {'version': 1, 'storage': 'kv', 'parts': {}, 'series': [], 'documents': {}, 'sources': {}}
+        if self.original.get('version') != 1:
+            raise ValueError('Unsupported macro KV manifest; refusing overwrite')
+        self.manifest = copy.deepcopy(self.original)
+        self.shards, self.pending = {}, {}
+        self.changed, self.versions = 0, 0
+
+    def read(self, key):
+        result = self.request('get', key)
+        if not result.get('success'):
+            if result.get('error') == 'not found':
+                return None
+            raise RuntimeError('KV read failed; existing archive not replaced')
+        value = json.loads(result['value'])
+        if not isinstance(value, dict):
+            raise ValueError('Invalid KV archive object')
+        return value
+
+    def request(self, method, *args):
+        for attempt in range(3):
+            result = getattr(self.kv, method)(*args)
+            if result.get('success') or result.get('error') == 'not found':
+                return result
+            if str(result.get('error', '')).startswith(('HTTP 401', 'HTTP 403')):
+                break
+            if attempt < 2:
+                time.sleep(attempt + 1)
+        return result
+
+    def shard(self, group, year):
+        part = f'{group}:{year}'
+        if part not in self.shards:
+            ref = self.manifest['parts'].get(part)
+            value = self.read(ref['key']) if ref else None
+            if ref and (not value or digest(value) != ref['hash']):
+                raise RuntimeError('Missing/corrupt year shard; refusing incomplete rewrite')
+            self.shards[part] = value or {'version': 1, 'group': group, 'year': year, 'series': {}}
+        return self.shards[part]
+
+    def ingest(self, release):
+        group = release['group']
+        if group not in GROUPS or not release.get('records'):
+            raise ValueError('Invalid/empty official release')
+        prepared, seen = [], set()
+        for record in release['records']:
+            date = dt.date.fromisoformat(record['date']).isoformat()
+            value = record['value']
+            if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
+                raise ValueError('Missing/nonfinite observations cannot become zero')
+            if not re.fullmatch(r'[a-z][a-z0-9_]{1,70}', record['metric']):
+                raise ValueError('Invalid metric identifier')
+            identity = (date, record['metric'])
+            if identity in seen:
+                raise ValueError('Duplicate observations in one release')
+            seen.add(identity)
+            sid = f"finance.kvcore.{group}.{record['metric']}"
+            prepared.append((record, date, sid))
+        doc_id = digest({'url': release['url']})[:24]
+        # Parser schema changes also create an auditable new version.
+        fingerprint = digest({k: release.get(k) for k in ('group', 'url', 'publishedAt', 'publishedDate', 'text', 'records', 'schema')})
+        prior_doc = self.manifest['documents'].get(doc_id)
+        if prior_doc and prior_doc['hash'] == fingerprint:
+            return
+        checked = []
+        for record, date, sid in prepared:
+            existing = next((r for r in self.manifest['series'] if r['id'] == sid), None)
+            if existing and any(existing[k] != record[k] for k in ('unit', 'frequency')):
+                raise ValueError('Unit/frequency changed; requires a new series identifier')
+            shard = self.shard(group, date[:4])
+            old_row = shard['series'].get(sid)
+            if old_row and any(old_row[k] != record[k] for k in ('unit', 'frequency')):
+                raise ValueError('Unit/frequency changed; requires a new series identifier')
+            checked.append((record, date, sid, shard))
+        version_number = (prior_doc.get('versions', 1) if prior_doc else 0) + 1
+        # A source may revert A -> B -> A. A version ordinal prevents overwriting
+        # the first A document (and prevents a cyclic previousVersion chain).
+        key = f'{PREFIX}:release:{doc_id}:v{version_number}:{fingerprint}'
+        first_seen = prior_doc['firstSeenAt'] if prior_doc else self.now
+        document = {**release, 'version': 1, 'hash': fingerprint, 'firstSeenAt': first_seen, 'collectedAt': self.now,
+                    'previousVersion': prior_doc.get('key') if prior_doc else None,
+                    'vintageOrigin': 'first-seen-not-guaranteed-original-release'}
+        # Keep the exact parsed body and source URL; never invent historic release times.
+        self.pending[key] = document
+        self.manifest['documents'][doc_id] = {'key': key, 'hash': fingerprint, 'group': group, 'url': release['url'],
+            'firstSeenAt': first_seen, 'publishedDate': release.get('publishedDate'), 'publishedAt': release.get('publishedAt'),
+            'versions': version_number}
+        for record, date, sid, shard in checked:
+            value = record['value']
+            metadata = {k: record[k] for k in ('metric', 'label', 'unit', 'frequency')}
+            row = shard['series'].setdefault(sid, {'id': sid, 'domain': 'finance', 'group': group, **metadata,
+                'source': release['source'], 'storage': 'kv', 'quality': record.get('quality', 'official'), 'points': {}})
+            old = row['points'].get(date)
+            # An older report must not supersede a more recently published revision.
+            published = release.get('publishedAt') or release.get('publishedDate') or ''
+            if old and (old.get('publishedAt') or old.get('publishedDate') or '') > published:
+                continue
+            point = {'date': date, 'value': value, 'quality': record.get('quality', 'official'),
+                'publishedAt': release.get('publishedAt'), 'publishedDate': release.get('publishedDate'),
+                'sourceUrl': release['url'], 'releaseKey': key, 'collectedAt': self.now,
+                'firstSeenAt': old['firstSeenAt'] if old else self.now, 'schema': release['schema']}
+            if old:
+                revisions = old.get('revisions', [])
+                if old['value'] != value or old.get('schema') != point['schema']:
+                    point['revisions'] = revisions + [{k: v for k, v in old.items() if k != 'revisions'}]
+                elif old.get('sourceUrl') == point['sourceUrl'] and old.get('releaseKey') == key:
+                    continue
+                elif revisions:
+                    point['revisions'] = revisions
+            row['points'][date] = point
+            self.changed += 1
+        self.versions += 1
+
+    def source_status(self, source, error=None):
+        previous = self.manifest['sources'].get(source, {})
+        self.manifest['sources'][source] = {'checkedAt': self.now, 'lastSuccessAt': previous.get('lastSuccessAt') if error else self.now,
+            'status': 'retained' if error else 'ok', 'error': str(error)[:180] if error else None}
+
+    def publish(self):
+        latest = {row['id']: row for row in self.manifest['series']}
+        for part, shard in self.shards.items():
+            checksum = digest(shard)
+            key = f'{PREFIX}:year:{part}:{checksum}'
+            if self.manifest['parts'].get(part, {}).get('hash') != checksum:
+                self.pending[key] = shard
+                self.manifest['parts'][part] = {'key': key, 'hash': checksum, 'group': shard['group'], 'year': shard['year']}
+        # Rebuild latest/previous across loaded and unchanged year shards.
+        changed_ids = {sid for shard in self.shards.values() for sid in shard['series']}
+        for sid in changed_ids:
+            group = sid.split('.')[2]
+            all_points, meta = {}, None
+            for part, ref in self.manifest['parts'].items():
+                if ref['group'] != group:
+                    continue
+                shard = self.shard(ref['group'], ref['year'])
+                if shard is None:
+                    raise RuntimeError('Cannot publish incomplete history')
+                row = shard['series'].get(sid)
+                if row:
+                    meta = {k: v for k, v in row.items() if k != 'points'}
+                    all_points.update(row['points'])
+            values = [all_points[d] for d in sorted(all_points)]
+            latest[sid] = {**meta, 'latest': values[-1] if values else None,
+                           'previous': values[-2] if len(values) > 1 else None, 'count': len(values)}
+        self.manifest['series'] = sorted(latest.values(), key=lambda row: row['id'])
+        self.manifest['generatedAt'] = self.now
+        self.manifest['revision'] = digest({k: v for k, v in self.manifest.items() if k not in ('revision', 'generatedAt', 'sources')})
+        if len(packed(self.manifest).encode()) > 4 * 1024 * 1024:
+            raise RuntimeError('Manifest growth requires explicit resharding; no truncation')
+        for key, value in self.pending.items():
+            result = self.request('put', key, packed(value))
+            if not result.get('success'):
+                raise RuntimeError('KV object write failed; previous manifest retained')
+        # Concurrency is serialized by the workflow; this detects accidental second writers.
+        current = self.read(KEY)
+        if (current or {}).get('revision') != self.original.get('revision'):
+            raise RuntimeError('Archive changed concurrently; retry instead of overwriting')
+        if not self.request('put', KEY, packed(self.manifest)).get('success'):
+            raise RuntimeError('KV manifest publication failed')
+        return {'storage': 'kv', 'series': len(latest), 'changed': self.changed, 'newReleaseVersions': self.versions,
+                'yearParts': len(self.manifest['parts']), 'revision': self.manifest['revision']}
