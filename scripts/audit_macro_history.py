@@ -91,19 +91,31 @@ def inspect_series(base, metadata):
     return row, payloads
 
 
+def merge_catalogs(catalogs):
+    combined = {}
+    for catalog in catalogs:
+        rows = catalog['series']
+        if len(rows) != len({row['id'] for row in rows}):
+            raise ValueError('Duplicate series IDs in published overview')
+        combined.update({row['id']: row for row in rows})
+    return list(combined.values())
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--base', default='https://thisisatemplinkurlfortestverify.660415.xyz/api/finance/macro')
+    parser.add_argument('--overview', help='Optional overview URL when it differs from the series base (estate)')
+    parser.add_argument('--extra-overview', action='append', default=[], help='Merge additional KV overview catalogs by exact series ID')
     parser.add_argument('--report', default='artifacts/macro-history-audit.json')
     parser.add_argument('--snapshot', default='artifacts/macro-history-snapshot.json')
     parser.add_argument('--workers', type=int, default=3)
     parser.add_argument('--markdown', help='Also write a per-series human-readable audit')
     args = parser.parse_args()
     session = requests.Session(); session.trust_env = False
-    overview = request(session, args.base)
+    overview = request(session, args.overview or args.base)
+    catalogs = [overview] + [request(session, url) for url in args.extra_overview]
+    overview = {**overview, 'series': merge_catalogs(catalogs)}
     catalog = overview['series']
-    if len(catalog) != len({r['id'] for r in catalog}):
-        raise ValueError('Duplicate series IDs in published overview')
     rows, snapshots = [], {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(4, args.workers))) as pool:
         futures = [pool.submit(inspect_series, args.base, row) for row in catalog]
@@ -131,7 +143,7 @@ def main():
 def write_markdown(report, filename):
     lines = ['# 宏观历史逐条审计', '', f"只读核查时间（UTC）：{report['checkedAt']}。共 {report['total']} 条序列、{report['groups']} 个分组。",
              '', f"有效 {report['ok']}；错误 {report['errors']}；空序列 {report['empty']}；默认请求截短 {report['requestTruncations']}；旧原始频率保留期损失 {report['nativeRetentionLosses']}。",
-             '', '这是修复前的线上基线，不把月度汇总称为原始日价；不把缺期计为零，也不把来源提供的估计序列改称实测。',
+             '', '这是逐条接口覆盖审计，不把月度汇总称为原始日价；不把缺期计为零，也不把来源提供的估计序列改称实测。',
              '', '表内首尾日期是实际观测，不是查询参数或界面时间选项。`汇总` 表示早期原始频率已压缩；该问题与请求截短分别记录。', '']
     groups = sorted({r['group'] for r in report['series']})
     for group in groups:
