@@ -20,6 +20,11 @@ on:
         default: ""
 
 jobs:
+  estate-core-kv:
+    # Reuse the existing three full-finance dispatches; isolated from D1 jobs.
+    if: github.event_name != 'push' && inputs.indicators == ''
+    uses: ./.github/workflows/estate-core-kv.yml
+    secrets: inherit
   macro-core-kv:
     # Reuse the existing 07:00 / 12:30 / 20:00 full-finance dispatches.
     # This independent job never imports the legacy D1 collector or slot claim.

@@ -46,11 +46,16 @@ class MemoryKV:
 
 
 class MacroKVArchive:
+    key = KEY
+    prefix = PREFIX
+    groups = GROUPS
+    domain = 'finance'
+
     def __init__(self, kv, now=None):
         if not kv.enabled:
             raise RuntimeError('KV credentials are required; no database fallback')
         self.kv, self.now = kv, now or utc_now()
-        self.original = self.read(KEY) or {'version': 1, 'storage': 'kv', 'parts': {}, 'series': [], 'documents': {}, 'sources': {}}
+        self.original = self.read(self.key) or {'version': 1, 'storage': 'kv', 'parts': {}, 'series': [], 'documents': {}, 'sources': {}}
         if self.original.get('version') != 1:
             raise ValueError('Unsupported macro KV manifest; refusing overwrite')
         self.manifest = copy.deepcopy(self.original)
@@ -91,7 +96,7 @@ class MacroKVArchive:
 
     def ingest(self, release):
         group = release['group']
-        if group not in GROUPS or not release.get('records'):
+        if group not in self.groups or not release.get('records'):
             raise ValueError('Invalid/empty official release')
         prepared, seen = [], set()
         for record in release['records']:
@@ -105,9 +110,9 @@ class MacroKVArchive:
             if identity in seen:
                 raise ValueError('Duplicate observations in one release')
             seen.add(identity)
-            sid = f"finance.kvcore.{group}.{record['metric']}"
+            sid = f"{self.domain}.kvcore.{group}.{record['metric']}"
             prepared.append((record, date, sid))
-        doc_id = digest({'url': release['url']})[:24]
+        doc_id = digest({'url': release['url'], **({'group': group} if self.domain != 'finance' else {})})[:24]
         # Parser schema changes also create an auditable new version.
         fingerprint = digest({k: release.get(k) for k in ('group', 'url', 'publishedAt', 'publishedDate', 'text', 'records', 'schema')})
         prior_doc = self.manifest['documents'].get(doc_id)
@@ -126,7 +131,7 @@ class MacroKVArchive:
         version_number = (prior_doc.get('versions', 1) if prior_doc else 0) + 1
         # A source may revert A -> B -> A. A version ordinal prevents overwriting
         # the first A document (and prevents a cyclic previousVersion chain).
-        key = f'{PREFIX}:release:{doc_id}:v{version_number}:{fingerprint}'
+        key = f'{self.prefix}:release:{doc_id}:v{version_number}:{fingerprint}'
         first_seen = prior_doc['firstSeenAt'] if prior_doc else self.now
         document = {**release, 'version': 1, 'hash': fingerprint, 'firstSeenAt': first_seen, 'collectedAt': self.now,
                     'previousVersion': prior_doc.get('key') if prior_doc else None,
@@ -139,7 +144,7 @@ class MacroKVArchive:
         for record, date, sid, shard in checked:
             value = record['value']
             metadata = {k: record[k] for k in ('metric', 'label', 'unit', 'frequency')}
-            row = shard['series'].setdefault(sid, {'id': sid, 'domain': 'finance', 'group': group, **metadata,
+            row = shard['series'].setdefault(sid, {'id': sid, 'domain': self.domain, 'group': group, **metadata,
                 'source': release['source'], 'storage': 'kv', 'quality': record.get('quality', 'official'), 'points': {}})
             old = row['points'].get(date)
             # An older report must not supersede a more recently published revision.
@@ -171,7 +176,7 @@ class MacroKVArchive:
         latest = {row['id']: row for row in self.manifest['series']}
         for part, shard in self.shards.items():
             checksum = digest(shard)
-            key = f'{PREFIX}:year:{part}:{checksum}'
+            key = f'{self.prefix}:year:{part}:{checksum}'
             if self.manifest['parts'].get(part, {}).get('hash') != checksum:
                 self.pending[key] = shard
                 self.manifest['parts'][part] = {'key': key, 'hash': checksum, 'group': shard['group'], 'year': shard['year']}
@@ -203,10 +208,10 @@ class MacroKVArchive:
             if not result.get('success'):
                 raise RuntimeError('KV object write failed; previous manifest retained')
         # Concurrency is serialized by the workflow; this detects accidental second writers.
-        current = self.read(KEY)
+        current = self.read(self.key)
         if (current or {}).get('revision') != self.original.get('revision'):
             raise RuntimeError('Archive changed concurrently; retry instead of overwriting')
-        if not self.request('put', KEY, packed(self.manifest)).get('success'):
+        if not self.request('put', self.key, packed(self.manifest)).get('success'):
             raise RuntimeError('KV manifest publication failed')
         return {'storage': 'kv', 'series': len(latest), 'changed': self.changed, 'newReleaseVersions': self.versions,
                 'yearParts': len(self.manifest['parts']), 'revision': self.manifest['revision']}

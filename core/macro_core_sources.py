@@ -198,6 +198,7 @@ def parse_safe_workbook(content, kind, url, published_date):
 
 
 class OfficialMacroClient:
+    hosts = HOSTS
     def __init__(self):
         self.session = requests.Session()
         # Official public endpoints do not need the machine's private proxy.
@@ -206,7 +207,7 @@ class OfficialMacroClient:
         self.session.headers['User-Agent'] = 'Mozilla/5.0'
 
     def get(self, url, binary=False):
-        if urlparse(url).hostname not in HOSTS:
+        if urlparse(url).hostname not in self.hosts:
             raise ValueError('Non-official host rejected')
         time.sleep(.15)
         for attempt in range(2):
@@ -219,7 +220,7 @@ class OfficialMacroClient:
                     status = getattr(getattr(exc, 'response', None), 'status_code', None)
                     raise RuntimeError(f'official_source_unavailable ({urlparse(url).hostname}, HTTP {status or "transport"})') from None
                 time.sleep(1)
-        if urlparse(response.url).hostname not in HOSTS:
+        if urlparse(response.url).hostname not in self.hosts:
             raise ValueError('Unexpected redirect host')
         if binary:
             return response.content
