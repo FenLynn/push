@@ -41,7 +41,9 @@ jobs:
       - uses: ./.github/actions/load-dotenv
         with:
           env_text: ${{ secrets.PUSH_ENV_FILE }}
-      - run: pip install requests==2.32.5 beautifulsoup4==4.14.3 python-dotenv==1.1.1 pypdf==6.3.0
+      # Workbook libraries are needed by the shared KV regression suite, not
+      # by the Chengdu HTML collector itself.
+      - run: pip install requests==2.32.5 beautifulsoup4==4.14.3 python-dotenv==1.1.1 pypdf==6.3.0 pandas==2.2.3 openpyxl==3.1.5
       - run: |
           python -m unittest discover -s tests -p '*core_kv.py'
           python -m unittest discover -s tests -p test_chengdu_public.py
