@@ -19,6 +19,9 @@ CST = dt.timezone(dt.timedelta(hours=8))
 
 
 def fetch_chengdu(session, date=None):
+    # An explicit date is a historical request, not permission to relabel the
+    # gateway's latest snapshot. The public endpoint currently ignores it.
+    query_date = dt.date.fromisoformat(date).isoformat() if date is not None else dt.datetime.now(CST).date().isoformat()
     response = session.get(BASE + '/fplc/Ticket/getTime', timeout=(8, 15))
     response.raise_for_status()
     try:
@@ -32,7 +35,6 @@ def fetch_chengdu(session, date=None):
     # Signing key is published in the public SPA; this endpoint reads public statistics.
     signature = base64.b64encode(hmac.new(b'fuadoifhasucvvapdanf',
         f'{RESOURCE}:{timestamp}:{nonce}'.encode(), hashlib.md5).digest()).decode()
-    query_date = date or dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date().isoformat()
     response = session.post(BASE + '/fplc/Ticket/getDataWithLogin',
         json={'resource': RESOURCE, 'data': {'data': {'queryDate': query_date}}},
         headers={'X-Sign': signature, 'X-Timestamp': timestamp, 'X-Nonce': nonce,
@@ -44,16 +46,20 @@ def fetch_chengdu(session, date=None):
     rows = (payload.get('data') or {}).get('data')
     if not isinstance(rows, list):
         raise ValueError('Chengdu public rows missing')
+    if date is not None:
+        parse_chengdu(rows, expected_date=query_date)
     return rows
 
 
-def parse_chengdu(rows):
+def parse_chengdu(rows, expected_date=None):
     city = [r for r in rows if r.get('region_type') == '全市']
     if len(city) != 1:
         raise ValueError('Chengdu explicit citywide row missing/ambiguous')
     city = city[0]
     date = str(city.get('dated') or '')[:10]
     dt.date.fromisoformat(date)  # Never stamp an undated response with today's date.
+    if expected_date is not None and date != dt.date.fromisoformat(expected_date).isoformat():
+        raise ValueError(f'Chengdu historical date mismatch: requested {expected_date}, returned {date}')
     if date > dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date().isoformat():
         raise ValueError('Chengdu observation is in the future')
     result = []

@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import requests
-from core.chengdu_public import parse_public_backup, collect_chengdu, BACKUP_PAGE, CST
+from core.chengdu_public import fetch_chengdu, parse_chengdu, parse_public_backup, collect_chengdu, BACKUP_PAGE, CST
 from core.estate_core_sources import EstateKVArchive
 from core.macro_core_kv import MemoryKV
 from scripts.collect_estate_core import collection_exit_code
@@ -25,6 +25,33 @@ def page(stamp='2024-10-02 18:35', count='10', area='1200.50'):
 
 
 class ChengduTests(unittest.TestCase):
+    def test_history_request_rejects_latest_snapshot_instead_of_relabelling(self):
+        rows = [{'region_type': '全市', 'dated': '2024-10-02',
+                 'spf_countnum': 10, 'clf_countnum': 20, 'spf_area': 1200.5, 'clf_area': 2000}]
+        session = Mock()
+        session.get.return_value.json.return_value = {'data': {'timestamp': '1727880000000'}}
+        session.post.return_value.json.return_value = {'success': True, 'data': {'success': True, 'data': rows}}
+        with self.assertRaisesRegex(ValueError, 'requested 2024-10-01, returned 2024-10-02'):
+            fetch_chengdu(session, '2024-10-01')
+        self.assertEqual(rows[0]['dated'], '2024-10-02')
+        self.assertEqual(fetch_chengdu(session, '2024-10-02'), rows)
+        # The normal daily call still accepts yesterday's explicit official date.
+        self.assertEqual(fetch_chengdu(session), rows)
+
+    def test_history_requires_valid_date_and_preserves_residential_scope(self):
+        session = Mock()
+        with self.assertRaises(ValueError):
+            fetch_chengdu(session, '2024-02-30')
+        session.get.assert_not_called()
+        row = {'region_type': '全市', 'dated': '2024-10-02',
+               'spf_countnum': 10, 'clf_countnum': 20, 'spf_totalarea': 99999, 'clf_totalarea': 88888}
+        with self.assertRaisesRegex(ValueError, 'missing: spf_area'):
+            parse_chengdu([row], expected_date='2024-10-02')
+        row.update(spf_area=1200.5, clf_area=2000)
+        records, date = parse_chengdu([row], expected_date='2024-10-02')
+        self.assertEqual(date, '2024-10-02')
+        self.assertEqual([record['value'] for record in records], [10, 20, 1200.5, 2000])
+
     def test_public_table_explicit_citywide_and_cutoff(self):
         release = parse_public_backup(page(), NOW)
         self.assertEqual(release['url'], BACKUP_PAGE)
