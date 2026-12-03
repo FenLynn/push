@@ -15,7 +15,10 @@ import time
 
 KEY = 'dashboard:macro-core:v1'
 PREFIX = 'macro:core:v1'
-GROUPS = {'policyfunds', 'creditstructure', 'industryprofit', 'fxflows'}
+GROUPS = {'policyfunds', 'creditstructure', 'industryprofit', 'fxflows',
+          'pmistructure', 'coreprices', 'householdincome', 'capacity', 'materialprices',
+          'foodprices', 'globalenergy', 'globalmetals', 'globalagri', 'globalfertilizer',
+          'energyphysical', 'dollarfunding', 'reporates', 'usrealrates'}
 
 
 def packed(value):
@@ -202,7 +205,8 @@ class MacroKVArchive:
                     meta = {k: v for k, v in row.items() if k != 'points'}
                     all_points.update(row['points'])
             values = [all_points[d] for d in sorted(all_points)]
-            latest[sid] = {**meta, 'latest': values[-1] if values else None,
+            latest[sid] = {**meta, 'firstDate': values[0]['date'] if values else None,
+                           'latest': values[-1] if values else None,
                            'previous': values[-2] if len(values) > 1 else None, 'count': len(values)}
             if values and values[-1].get('sourceName'):
                 latest[sid].update(source=values[-1]['sourceName'], quality=values[-1]['quality'])
@@ -211,10 +215,23 @@ class MacroKVArchive:
         self.manifest['revision'] = digest({k: v for k, v in self.manifest.items() if k not in ('revision', 'generatedAt', 'sources')})
         if len(packed(self.manifest).encode()) > 4 * 1024 * 1024:
             raise RuntimeError('Manifest growth requires explicit resharding; no truncation')
-        for key, value in self.pending.items():
-            result = self.request('put', key, packed(value))
-            if not result.get('success'):
-                raise RuntimeError('KV object write failed; previous manifest retained')
+        if callable(getattr(self.kv, 'put_many', None)):
+            batch, size = [], 0
+            for key, value in self.pending.items():
+                serialized = packed(value)
+                entry_size = len(serialized.encode())
+                if batch and (len(batch) >= 25 or size + entry_size > 8 * 1024 * 1024):
+                    if not self.request('put_many', batch).get('success'):
+                        raise RuntimeError('KV staging failed; previous manifest retained')
+                    batch, size = [], 0
+                batch.append((key, serialized)); size += entry_size
+            if batch and not self.request('put_many', batch).get('success'):
+                raise RuntimeError('KV staging failed; previous manifest retained')
+        else:
+            for key, value in self.pending.items():
+                result = self.request('put', key, packed(value))
+                if not result.get('success'):
+                    raise RuntimeError('KV object write failed; previous manifest retained')
         # Concurrency is serialized by the workflow; this detects accidental second writers.
         current = self.read(self.key)
         if (current or {}).get('revision') != self.original.get('revision'):

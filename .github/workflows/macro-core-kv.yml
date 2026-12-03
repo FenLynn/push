@@ -5,11 +5,30 @@ on:
     paths:
       - core/macro_core_kv.py
       - core/macro_core_sources.py
+      - core/market_observation_sources.py
       - core/kv_client.py
       - scripts/collect_macro_core.py
       - tests/test_macro_core_kv.py
+      - tests/test_market_observations.py
       - .github/workflows/macro-core-kv.yml
   workflow_dispatch:
+    inputs:
+      source:
+        description: 'all / observations / nbs / a single observation group'
+        default: all
+        type: string
+      pages:
+        description: 'NBS listing pages, bounded 1–120'
+        default: '3'
+        type: string
+      limit:
+        description: 'Articles per source, bounded 1–1000'
+        default: '8'
+        type: string
+      backfill:
+        description: 'Recheck full available historical revisions'
+        default: false
+        type: boolean
   workflow_call:
 concurrency:
   group: macro-core-kv-single-writer
@@ -28,5 +47,19 @@ jobs:
           env_text: ${{ secrets.PUSH_ENV_FILE }}
       - run: pip install requests==2.32.5 beautifulsoup4==4.14.3 pandas==2.2.3 openpyxl==3.1.5 xlrd==2.0.2 python-dotenv==1.1.1
       - run: python -m unittest discover -s tests -p test_macro_core_kv.py
+      - run: python -m unittest discover -s tests -p test_market_observations.py
       - name: Incrementally collect official releases (KV only, no D1)
-        run: python scripts/collect_macro_core.py
+        env:
+          SOURCE: ${{ inputs.source || 'all' }}
+          PAGES: ${{ inputs.pages || '3' }}
+          LIMIT: ${{ inputs.limit || '8' }}
+          BACKFILL: ${{ inputs.backfill || false }}
+        run: |
+          args=(--source "$SOURCE" --pages "$PAGES" --limit "$LIMIT" --report artifacts/market-coverage.json)
+          if [ "$BACKFILL" = true ]; then args+=(--backfill); fi
+          python scripts/collect_macro_core.py "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macro-kv-coverage
+          path: artifacts/market-coverage.json

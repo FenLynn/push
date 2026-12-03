@@ -1,4 +1,5 @@
 import logging
+import json
 import os
 from urllib.parse import quote
 
@@ -79,3 +80,29 @@ class CloudflareKVClient:
         except Exception as exc:
             self.logger.error(f'KV request error: {exc}')
             return {'success': False, 'error': str(exc)}
+
+    def put_many(self, items):
+        """Bounded immutable staging, not a transaction or cheaper write quota.
+
+        Callers publish their manifest separately only after every item succeeds.
+        Never attach TTLs to historical observations.
+        """
+        if not self.enabled:
+            return {'success': False, 'error': 'KV client disabled'}
+        body = json.dumps([{'key': key, 'value': value} for key, value in items], ensure_ascii=False).encode('utf-8')
+        if not items or len(items) > 100 or len(body) > 20 * 1024 * 1024:
+            return {'success': False, 'error': 'KV staging batch outside local bounds'}
+        url = f'{self.API_BASE}/accounts/{self.account_id}/storage/kv/namespaces/{self.namespace_id}/bulk'
+        try:
+            response = self.transport.put(url, headers={'Authorization': f'Bearer {self.api_token}',
+                'Content-Type': 'application/json'}, data=body, timeout=self.timeout_seconds,
+                proxies={'http': None, 'https': None})
+            payload = response.json()
+            result = payload.get('result') or {}
+            if response.status_code == 200 and payload.get('success') and not result.get('unsuccessful_keys') and result.get('successful_key_count') == len(items):
+                return {'success': True}
+            return {'success': False, 'error': f'KV bulk staging incomplete (HTTP {response.status_code})'}
+        except requests.RequestException:
+            return {'success': False, 'error': 'KV bulk staging transport failure'}
+        except ValueError:
+            return {'success': False, 'error': 'KV bulk staging invalid response'}
