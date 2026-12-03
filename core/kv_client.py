@@ -101,7 +101,9 @@ class CloudflareKVClient:
             result = payload.get('result') or {}
             if response.status_code == 200 and payload.get('success') and not result.get('unsuccessful_keys') and result.get('successful_key_count') == len(items):
                 return {'success': True}
-            return {'success': False, 'error': f'KV bulk staging incomplete (HTTP {response.status_code})'}
+            errors = payload.get('errors') or []
+            detail = str(errors[0].get('message', ''))[:240] if errors and isinstance(errors[0], dict) else ''
+            return {'success': False, 'error': f'KV bulk staging incomplete (HTTP {response.status_code}): {detail}'}
         except requests.RequestException:
             return {'success': False, 'error': 'KV bulk staging transport failure'}
         except ValueError:

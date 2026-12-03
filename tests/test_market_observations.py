@@ -5,8 +5,9 @@ import subprocess
 import sys
 import unittest
 from core.market_observation_sources import (parse_nbs, parse_sofr, parse_food, parse_repo,
-    parse_repo_history, parse_real_yields, parse_worldbank, number)
+    parse_repo_history, parse_real_yields, parse_worldbank, number, nbs_date)
 from core.macro_core_kv import MacroKVArchive, MemoryKV
+from scripts.recover_macro_staging import verify_staged, ingest_staged
 
 
 def article(title, body):
@@ -18,6 +19,24 @@ def table(rows):
 
 
 class MarketObservationsTests(unittest.TestCase):
+    def test_staging_recovery_checks_source_and_content_hash(self):
+        kv = MemoryKV(); archive = MacroKVArchive(kv)
+        doc = parse_nbs(article('2026年11月中旬流通领域重要生产资料市场价格变动情况',
+            table([['电解铜（1#）', '吨', 100, 0, 0]])), 'https://www.stats.gov.cn/test', 'materialprices')
+        archive.ingest(doc)
+        key, staged = next(iter(archive.pending.items()))
+        self.assertTrue(verify_staged(key, staged, 'materialprices'))
+        self.assertFalse(verify_staged(key, staged, 'capacity'))
+        recovered = MacroKVArchive(kv, '2030-01-01T00:00:00Z')
+        ingest_staged(recovered, key, staged)
+        self.assertNotIn(key, recovered.pending, 'Recovery must not overwrite an existing immutable release')
+        point = next(iter(next(iter(recovered.shards.values()))['series'].values()))['points']['2026-11-20']
+        self.assertEqual(point['firstSeenAt'], staged['firstSeenAt'])
+        staged['records'][0]['value'] = 999
+        with self.assertRaises(ValueError): verify_staged(key, staged, 'materialprices')
+    def test_fourth_quarter_is_december_not_the_publication_january(self):
+        self.assertEqual(nbs_date('2025年四季度全国规模以上工业产能利用率'), '2025-12-31')
+        self.assertEqual(nbs_date('2024年第四季度全国工业产能利用率'), '2024-12-31')
     def test_failed_bulk_staging_cannot_publish_manifest(self):
         kv = MemoryKV()
         kv.put_many = lambda items: {'success': False, 'error': 'HTTP 403'}

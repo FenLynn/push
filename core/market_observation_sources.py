@@ -55,7 +55,8 @@ def nbs_date(title):
     month = re.search(r'年(\d{1,2})月份?', title)
     if month:
         return month_end(year[1], month[1])
-    for words, m in [('前三季度', 9), ('三季度', 9), ('上半年', 6), ('二季度', 6), ('一季度', 3)]:
+    for words, m in [('前三季度', 9), ('第三季度', 9), ('三季度', 9), ('上半年', 6),
+                     ('第二季度', 6), ('二季度', 6), ('第一季度', 3), ('一季度', 3), ('第四季度', 12), ('四季度', 12)]:
         if words in title:
             return month_end(year[1], m)
     if '年居民收入' in title or '年全国居民' in title:

@@ -81,6 +81,8 @@ class MacroKVArchive:
             result = getattr(self.kv, method)(*args)
             if result.get('success') or result.get('error') == 'not found':
                 return result
+            if 'free usage limit' in str(result.get('error', '')).lower():
+                break  # A daily quota cannot recover through immediate retries.
             if str(result.get('error', '')).startswith(('HTTP 401', 'HTTP 403')):
                 break
             if attempt < 2:
@@ -221,12 +223,15 @@ class MacroKVArchive:
                 serialized = packed(value)
                 entry_size = len(serialized.encode())
                 if batch and (len(batch) >= 25 or size + entry_size > 8 * 1024 * 1024):
-                    if not self.request('put_many', batch).get('success'):
-                        raise RuntimeError('KV staging failed; previous manifest retained')
+                    result = self.request('put_many', batch)
+                    if not result.get('success'):
+                        raise RuntimeError('KV staging failed; previous manifest retained: ' + str(result.get('error', 'unknown')))
                     batch, size = [], 0
                 batch.append((key, serialized)); size += entry_size
-            if batch and not self.request('put_many', batch).get('success'):
-                raise RuntimeError('KV staging failed; previous manifest retained')
+            if batch:
+                result = self.request('put_many', batch)
+                if not result.get('success'):
+                    raise RuntimeError('KV staging failed; previous manifest retained: ' + str(result.get('error', 'unknown')))
         else:
             for key, value in self.pending.items():
                 result = self.request('put', key, packed(value))

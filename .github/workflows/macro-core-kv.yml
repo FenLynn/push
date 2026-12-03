@@ -8,6 +8,7 @@ on:
       - core/market_observation_sources.py
       - core/kv_client.py
       - scripts/collect_macro_core.py
+      - scripts/recover_macro_staging.py
       - tests/test_macro_core_kv.py
       - tests/test_market_observations.py
       - .github/workflows/macro-core-kv.yml
@@ -48,6 +49,8 @@ jobs:
       - run: pip install requests==2.32.5 beautifulsoup4==4.14.3 pandas==2.2.3 openpyxl==3.1.5 xlrd==2.0.2 python-dotenv==1.1.1
       - run: python -m unittest discover -s tests -p test_macro_core_kv.py
       - run: python -m unittest discover -s tests -p test_market_observations.py
+      - name: Resume verified historical staging before new collection (KV only)
+        run: python scripts/recover_macro_staging.py --group materialprices --publish --report artifacts/market-staging-recovery.json
       - name: Incrementally collect official releases (KV only, no D1)
         env:
           SOURCE: ${{ inputs.source || 'all' }}
@@ -62,4 +65,4 @@ jobs:
         if: always()
         with:
           name: macro-kv-coverage
-          path: artifacts/market-coverage.json
+          path: artifacts/market-*.json
