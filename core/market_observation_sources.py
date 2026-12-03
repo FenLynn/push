@@ -17,16 +17,33 @@ import time
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
-from core.macro_core_sources import OfficialMacroClient, document, month_end, row
+from core.macro_core_sources import OfficialMacroClient, document, month_end, row, parse_profit
 
 NBS = 'https://www.stats.gov.cn/sj/zxfb/'
+# Verified official articles no longer reachable from the current listing's
+# finite pagination. No generated article IDs, scraped chart values or estimates.
+NBS_HISTORY_SEEDS = {
+    'https://www.stats.gov.cn/sj/zxfb/202302/t20230203_1900190.html': '2018年12月中国采购经理指数运行情况',
+    'https://www.stats.gov.cn/sj/zxfb/202302/t20230203_1900581.html': '2019年12月中国采购经理指数运行情况',
+    'https://www.stats.gov.cn/sj/zxfb/202302/t20230203_1900951.html': '2020年12月中国采购经理指数运行情况',
+    'https://www.stats.gov.cn/sj/zxfb/202302/t20230203_1900194.html': '2018年12月份居民消费价格同比上涨1.9%',
+    'https://www.stats.gov.cn/sj/zxfb/202302/t20230203_1900958.html': '2020年12月份居民消费价格同比上涨0.2%',
+    'https://www.stats.gov.cn/sj/zxfb/202302/t20230203_1899820.html': '2017年居民收入和消费支出情况',
+    'https://www.stats.gov.cn/sj/zxfb/202302/t20230203_1899582.html': '2017年上半年居民收入和消费支出情况',
+    'https://www.stats.gov.cn/sj/zxfb/202302/t20230203_1900203.html': '2018年居民收入和消费支出情况',
+    'https://www.stats.gov.cn/sj/zxfb/202302/t20230203_1900600.html': '2019年居民收入和消费支出情况',
+    'https://www.stats.gov.cn/sj/zxfb/202302/t20230203_1900368.html': '2019年上半年居民收入和消费支出情况',
+    'https://www.stats.gov.cn/sj/zxfb/202302/t20230203_1900206.html': '2018年四季度全国工业产能利用率为76.0%',
+    'https://www.stats.gov.cn/xxgk/sjfb/zxfb2020/202001/t20200117_1767740.html': '2019年四季度全国工业产能利用率',
+    'https://www.stats.gov.cn/sj/zxfb/202302/t20230203_1900971.html': '2020年四季度全国工业产能利用率为78.0%',
+}
 GROUPS = ['pmistructure', 'coreprices', 'householdincome', 'capacity', 'materialprices',
           'foodprices', 'globalenergy', 'globalmetals', 'globalagri', 'globalfertilizer',
           'energyphysical', 'dollarfunding', 'reporates', 'usrealrates']
 
 
 def compact(text):
-    return re.sub(r'\s+', '', text)
+    return re.sub(r'\s+', '', text).replace('(', '（').replace(')', '）')
 
 
 def number(value):
@@ -342,14 +359,15 @@ class MarketObservationClient(OfficialMacroClient):
                         count += 1
                 if not count:
                     raise ValueError(f'NBS archive listing empty at page {page}')
-        return self.listings
+        return {**NBS_HISTORY_SEEDS, **self.listings}
 
     def collect(self, group, limit=8):
         patterns = {'pmistructure': r'^20\d{2}年.*中国采购经理指数运行情况$',
                     'materialprices': r'^20\d{2}年.*流通领域重要生产资料市场价格变动情况$',
                     'coreprices': r'^20\d{2}年.*居民消费价格',
                     'householdincome': r'^20\d{2}年.*居民收入和消费支出情况$',
-                    'capacity': r'^20\d{2}年.*全国(?:规模以上)?工业产能利用率'}
+                    'capacity': r'^20\d{2}年.*全国(?:规模以上)?工业产能利用率',
+                    'industryprofit': r'^20\d{2}年.*全国规模以上工业企业利润'}
         if group in patterns:
             found = [(u, t) for u, t in self.nbs_links().items() if re.search(patterns[group], t)]
             if not found:
@@ -359,7 +377,8 @@ class MarketObservationClient(OfficialMacroClient):
             # lexicographic URL order is NOT publication-date order.
             for url, _ in sorted(found, key=lambda item: re.search(r'/t(\d{8})_', item[0])[1], reverse=True)[:limit]:
                 try:
-                    item = parse_nbs(self.get(url), url, group)
+                    content = self.get(url)
+                    item = parse_profit(content, url) if group == 'industryprofit' else parse_nbs(content, url, group)
                     valid += 1
                     yield item
                 except (ValueError, RuntimeError) as exc:

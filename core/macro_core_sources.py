@@ -110,10 +110,17 @@ def parse_omo(html, url):
 def parse_credit(html, url):
     release, _ = document(html, url)
     date, text = period(release['title']), re.sub(r'\s+', '', release['text'])
-    households = re.search(r'住户贷款(.*?)(?:企[（(]事[）)]业单位贷款|非金融企业)', text)
-    enterprises = re.search(r'企[（(]事[）)]业单位贷款(.*?)(?:非银行业金融机构贷款|\d+月末|六、)', text)
+    households = re.search(r'住户(?:部门)?贷款(.*?)(?:企[（(]事[）)]业单位贷款|非金融企业)', text)
+    enterprises = re.search(r'(?:企[（(]事[）)]业单位|非金融企业(?:及机关团体)?)贷款(.*?)(?:非银行业金融机构贷款|\d+月末|六、)', text)
     if not households or not enterprises:
         raise ValueError('Credit department sections missing')
+    # Older reports use single-month departmental flows; do not label them YTD.
+    flow_periods = list(re.finditer(r'(前[一二三四五六七八九十\d]+个月|1[—–－-]\d{1,2}月份?|前三季度|上半年|第一季度|一季度|全年|当月|\d{1,2}月份?)人民币贷款(?:增加|减少)', text[:households.start()]))
+    if not flow_periods:
+        raise ValueError('Credit cumulative/monthly basis not explicit')
+    basis = flow_periods[-1][1]
+    if basis == '当月' or (re.fullmatch(r'\d{1,2}月份?', basis) and not basis.startswith('1月')):
+        raise ValueError('Monthly credit flow is not year-to-date; retained separately at source')
     records = []
     for prefix, label, segment in [('household', '住户', households[1]), ('enterprise', '企业', enterprises[1])]:
         for term, name in [('short', '短期'), ('long', '中长期')]:
@@ -128,7 +135,8 @@ def parse_credit(html, url):
         found = re.search(name + r'净融资([\d,.]+(?:万亿|亿)元)', text)
         if found:
             records.append(row(metric, f'{name}净融资（年内累计）', amount(found[1]), date))
-    return {**release, 'group': 'creditstructure', 'source': '中国人民银行金融统计数据报告', 'records': records}
+    return {**release, 'group': 'creditstructure', 'source': '中国人民银行金融统计数据报告',
+            'schema': 'official-credit-ytd-v2', 'basis': 'year-to-date', 'records': records}
 
 
 def parse_profit(html, url):
@@ -145,7 +153,9 @@ def parse_profit(html, url):
     for metric, label, pattern, unit in specs:
         found = re.search(pattern, text)
         if not found:
-            raise ValueError(f'Required industrial field missing: {metric}')
+            if metric == 'profit_ytd':
+                raise ValueError('Required industrial profit total missing')
+            continue  # Earlier releases did not publish every modern field.
         records.append(row(metric, label, amount(found[1]) if unit == '亿元' else float(found[1]), date, unit))
     growth = re.search(r'规模以上工业企业实现利润总额[\d,.]+(?:万亿|亿)元，同比(增长|下降)([\d.]+)%', text)
     if growth:
@@ -199,7 +209,9 @@ def parse_safe_workbook(content, kind, url, published_date):
 
 class OfficialMacroClient:
     hosts = HOSTS
-    def __init__(self):
+    def __init__(self, pages=1):
+        self.pages = max(1, min(120, int(pages)))
+        self.history_errors = {}
         self.session = requests.Session()
         # Official public endpoints do not need the machine's private proxy.
         # Keep this scoped to this session; never rewrite the user's environment.
@@ -246,16 +258,38 @@ class OfficialMacroClient:
             'creditstructure': (CREDIT, r'^20\d{2}年.*金融统计数据报告$', parse_credit),
             'industryprofit': (PROFIT, r'^20\d{2}年.*全国规模以上工业企业利润', parse_profit)
         }[source]
-        soup = BeautifulSoup(self.get(listing), 'html.parser')
-        links = list(dict.fromkeys(urljoin(listing, a['href']) for a in soup.select('a[href]') if re.search(pattern, a.get_text('', strip=True))))[:max(1, min(20, limit))]
+        links, page_url, visited = [], listing, set()
+        for _ in range(self.pages):
+            if page_url in visited:
+                break
+            visited.add(page_url)
+            try:
+                soup = BeautifulSoup(self.get(page_url), 'html.parser')
+            except RuntimeError as exc:
+                self.history_errors.setdefault(source, []).append({'url': page_url, 'error': str(exc)[:160]})
+                break
+            links += [urljoin(page_url, a['href']) for a in soup.select('a[href]') if re.search(pattern, a.get_text('', strip=True))]
+            links = list(dict.fromkeys(links))
+            if len(links) >= limit:
+                break
+            # PBOC uses a literal next-page URL in tagname/onclick, not href.
+            # Parse the published link; never execute site scripts or guess pages.
+            next_page = next((a for a in soup.select('a') if a.get_text('', strip=True) in ('下一页', '下页')), None)
+            target = next_page.get('href') or next_page.get('tagname') if next_page else None
+            if not target or not str(target).startswith('/'):
+                break
+            page_url = urljoin(page_url, target)
+        links = links[:max(1, min(1000, limit))]
         if not links:
             raise ValueError('Official release listing changed or empty')
         for url in links:
-            html = self.get(url)
-            if source == 'policyfunds':
-                body = document(html, url)[0]['text']
-                # The same list also carries Hong Kong central-bank-bill tenders;
-                # those are not domestic reverse repos and must not be summed in.
-                if '央行票据' in body and '逆回购操作' not in body:
-                    continue
-            yield parser(html, url)
+            try:
+                html = self.get(url)
+                if source == 'policyfunds':
+                    body = document(html, url)[0]['text']
+                    # The same list carries Hong Kong bill tenders; never sum in.
+                    if '央行票据' in body and '逆回购操作' not in body:
+                        continue
+                yield parser(html, url)
+            except (ValueError, RuntimeError) as exc:
+                self.history_errors.setdefault(source, []).append({'url': url, 'error': str(exc)[:160]})

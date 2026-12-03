@@ -81,6 +81,23 @@ class CloudflareKVClient:
             self.logger.error(f'KV request error: {exc}')
             return {'success': False, 'error': str(exc)}
 
+    def get_many(self, keys):
+        """Read immutable staging as exact text, including JSON float spelling."""
+        if not self.enabled or not keys or len(keys) > 25:
+            return {'success': False, 'error': 'KV staging read outside local bounds'}
+        url = f'{self.API_BASE}/accounts/{self.account_id}/storage/kv/namespaces/{self.namespace_id}/bulk/get'
+        try:
+            response = self.transport.post(url, headers={'Authorization': f'Bearer {self.api_token}',
+                'Content-Type': 'application/json'}, json={'keys': keys, 'type': 'text'},
+                timeout=self.timeout_seconds, proxies={'http': None, 'https': None})
+            body = response.json()
+            values = (body.get('result') or {}).get('values')
+            if response.status_code == 200 and body.get('success') and isinstance(values, dict):
+                return {'success': True, 'values': values}
+            return {'success': False, 'error': f'KV staging read failed (HTTP {response.status_code})'}
+        except (requests.RequestException, ValueError):
+            return {'success': False, 'error': 'KV staging read transport/response failure'}
+
     def put_many(self, items):
         """Bounded immutable staging, not a transaction or cheaper write quota.
 

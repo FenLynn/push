@@ -18,7 +18,8 @@ PREFIX = 'macro:core:v1'
 GROUPS = {'policyfunds', 'creditstructure', 'industryprofit', 'fxflows',
           'pmistructure', 'coreprices', 'householdincome', 'capacity', 'materialprices',
           'foodprices', 'globalenergy', 'globalmetals', 'globalagri', 'globalfertilizer',
-          'energyphysical', 'dollarfunding', 'reporates', 'usrealrates'}
+          'energyphysical', 'dollarfunding', 'reporates', 'usrealrates', 'pig',
+          'shibor', 'bond', 'crossborder', 'forex', 'sugar'}
 
 
 def packed(value):
@@ -100,7 +101,7 @@ class MacroKVArchive:
         return self.shards[part]
 
     def should_replace(self, old, record, release):
-        published = release.get('publishedAt') or release.get('publishedDate') or ''
+        published = record.get('publishedAt') or record.get('publishedDate') or release.get('publishedAt') or release.get('publishedDate') or ''
         return not old or (old.get('publishedAt') or old.get('publishedDate') or '') <= published
 
     def ingest(self, release):
@@ -141,12 +142,17 @@ class MacroKVArchive:
         # A source may revert A -> B -> A. A version ordinal prevents overwriting
         # the first A document (and prevents a cyclic previousVersion chain).
         key = f'{self.prefix}:release:{doc_id}:v{version_number}:{fingerprint}'
-        first_seen = prior_doc['firstSeenAt'] if prior_doc else self.now
+        staged = self.read(key)
+        if staged and (staged.get('hash') != fingerprint or staged.get('group') != group):
+            raise ValueError('Immutable staged release identity mismatch')
+        first_seen = prior_doc['firstSeenAt'] if prior_doc else staged.get('firstSeenAt', self.now) if staged else self.now
+        collected = staged.get('collectedAt', self.now) if staged else self.now
         document = {**release, 'version': 1, 'hash': fingerprint, 'firstSeenAt': first_seen, 'collectedAt': self.now,
                     'previousVersion': prior_doc.get('key') if prior_doc else None,
                     'vintageOrigin': 'first-seen-not-guaranteed-original-release'}
         # Keep the exact parsed body and source URL; never invent historic release times.
-        self.pending[key] = document
+        if not staged:
+            self.pending[key] = document
         self.manifest['documents'][doc_id] = {'key': key, 'hash': fingerprint, 'group': group, 'url': release['url'],
             'firstSeenAt': first_seen, 'publishedDate': release.get('publishedDate'), 'publishedAt': release.get('publishedAt'),
             'versions': version_number}
@@ -160,9 +166,9 @@ class MacroKVArchive:
             if not self.should_replace(old, record, release):
                 continue
             point = {'date': date, 'value': value, 'quality': record.get('quality', 'official'),
-                'publishedAt': release.get('publishedAt'), 'publishedDate': release.get('publishedDate'),
-                'sourceUrl': release['url'], 'releaseKey': key, 'collectedAt': self.now,
-                'firstSeenAt': old['firstSeenAt'] if old else self.now, 'schema': release['schema']}
+                'publishedAt': record.get('publishedAt', release.get('publishedAt')), 'publishedDate': record.get('publishedDate', release.get('publishedDate')),
+                'sourceUrl': record.get('sourceUrl') or release['url'], 'releaseKey': key, 'collectedAt': collected,
+                'firstSeenAt': old['firstSeenAt'] if old else first_seen, 'schema': record.get('sourceSchema') or release['schema']}
             for field in ('observedAt', 'observationStatus', 'sourceName'):
                 if field in record:
                     point[field] = record[field]
@@ -217,6 +223,18 @@ class MacroKVArchive:
         self.manifest['revision'] = digest({k: v for k, v in self.manifest.items() if k not in ('revision', 'generatedAt', 'sources')})
         if len(packed(self.manifest).encode()) > 4 * 1024 * 1024:
             raise RuntimeError('Manifest growth requires explicit resharding; no truncation')
+        if callable(getattr(self.kv, 'get_many', None)):
+            keys = list(self.pending)
+            for offset in range(0, len(keys), 10):
+                result = self.request('get_many', keys[offset:offset + 10])
+                if not result.get('success'):
+                    raise RuntimeError('KV staging preflight failed; previous manifest retained')
+                for key, raw in result.get('values', {}).items():
+                    if raw is None or key not in self.pending:
+                        continue
+                    if not isinstance(raw, str) or packed(json.loads(raw)) != packed(self.pending[key]):
+                        raise RuntimeError('Immutable KV staging collision; refusing overwrite')
+                    del self.pending[key]  # Already staged before a quota failure.
         if callable(getattr(self.kv, 'put_many', None)):
             batch, size = [], 0
             for key, value in self.pending.items():

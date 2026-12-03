@@ -123,7 +123,7 @@ import core.macro_core_kv, core.macro_core_sources, scripts.collect_macro_core
         self.assertFalse(any('maturing' in row['metric'] for row in value['records']))
 
     def test_credit_signs_units_and_accumulated_basis_are_explicit(self):
-        value = parse_credit(html('2026年10月金融统计数据报告', '分部门看，住户贷款减少1.46万亿元，其中，短期贷款减少1.41万亿元，中长期贷款减少501亿元；企（事）业单位贷款增加12.39万亿元，其中，短期贷款增加4.65万亿元，中长期贷款增加6.69万亿元，票据融资增加9283亿元；非银行业金融机构贷款减少2395亿元。政府债券净融资11.49万亿元。'), 'https://www.pbc.gov.cn/a')
+        value = parse_credit(html('2026年10月金融统计数据报告', '前十个月人民币贷款增加11.42万亿元。分部门看，住户贷款减少1.46万亿元，其中，短期贷款减少1.41万亿元，中长期贷款减少501亿元；企（事）业单位贷款增加12.39万亿元，其中，短期贷款增加4.65万亿元，中长期贷款增加6.69万亿元，票据融资增加9283亿元；非银行业金融机构贷款减少2395亿元。政府债券净融资11.49万亿元。'), 'https://www.pbc.gov.cn/a')
         points = {r['metric']: r['value'] for r in value['records']}
         self.assertEqual(points['household_short_ytd'], -14100)
         self.assertEqual(points['household_long_ytd'], -501)
@@ -132,12 +132,22 @@ import core.macro_core_kv, core.macro_core_sources, scripts.collect_macro_core
         self.assertTrue(all('年内' in r['label'] for r in value['records']))
         self.assertEqual(period('2026年前三季度金融统计数据报告'), '2026-09-30')
 
-    def test_profit_requires_all_fields_and_keeps_official_units(self):
+    def test_old_monthly_credit_cannot_contaminate_cumulative_series(self):
+        body = '当月人民币贷款增加1.02万亿元。分部门看，住户部门贷款增加2119亿元，其中，短期贷款增加255亿元，中长期贷款增加1864亿元；非金融企业及机关团体贷款增加9296亿元，其中，短期贷款增加3489亿元，中长期贷款增加5036亿元，票据融资增加400亿元；非银行业金融机构贷款增加50亿元。'
+        with self.assertRaisesRegex(ValueError, 'not year-to-date'):
+            parse_credit(html('2015年2月金融统计数据报告', body), 'https://www.pbc.gov.cn/a')
+        result = parse_credit(html('2015年一季度金融统计数据报告', body.replace('当月人民币', '一季度人民币')), 'https://www.pbc.gov.cn/a')
+        self.assertEqual(result['schema'], 'official-credit-ytd-v2')
+        self.assertEqual(result['records'][0]['value'], 255)
+
+    def test_profit_keeps_official_units_and_missing_historic_fields_absent(self):
         body = '全国规模以上工业企业实现利润总额67373.6亿元，同比增长16.0%。营业收入利润率为5.69%。产成品存货7.54万亿元，应收账款30.45万亿元。产成品存货周转天数为21.2天；应收账款平均回收期为72.2天。'
         data = parse_profit(html('2026年1—10月份全国规模以上工业企业利润增长16.0%', body), 'https://www.stats.gov.cn/a')
         self.assertEqual(data['records'][2]['value'], 75400)
         self.assertEqual(data['records'][-1]['value'], 16)
-        with self.assertRaises(ValueError): parse_profit(html('2026年1—10月份全国规模以上工业企业利润', body.replace('72.2天', '未公布')), 'https://www.stats.gov.cn/a')
+        older = parse_profit(html('2026年1—10月份全国规模以上工业企业利润', body.replace('72.2天', '未公布')), 'https://www.stats.gov.cn/a')
+        self.assertNotIn('receivable_days', [r['metric'] for r in older['records']])
+        self.assertIn('inventory', [r['metric'] for r in older['records']])
 
     def test_safe_monthly_workbook_preserves_zero_and_signed_balances(self):
         import pandas as pd
