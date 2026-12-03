@@ -16,8 +16,8 @@ STATUS_GROUPS = {'nbs': ['realestate', 'estate_chengdu_price', 'estate_xian_pric
 def collection_exit_code(report, manifest):
     """A preserved snapshot is an explicit degraded result, not an ingestion outage."""
     available = {row['group'] for row in manifest['series'] if row.get('latest')}
-    return int(any(info['error'] and any(group not in available for group in STATUS_GROUPS[source])
-                   for source, info in report['sources'].items() if source != 'chengdu'))
+    return int(any(info['error'] and (source == 'chengdu' or any(group not in available for group in STATUS_GROUPS[source]))
+                   for source, info in report['sources'].items()))
 
 
 def main():
@@ -66,6 +66,11 @@ def main():
         for group in status_groups[source]:
             archive.source_status(group, error)
         report['sources'][source] = {'releases': count, 'status': 'retained' if error else 'ok', 'error': error}
+        if source == 'chengdu' and not error:
+            state = archive.manifest['sources']['estate_chengdu_transactions']
+            state['channels'] = client.chengdu_channels
+            state['status'] = 'fallback' if client.chengdu_channels.get('public_backup', {}).get('status') == 'ok' else 'ok'
+            report['sources'][source].update(status=state['status'], channels=state['channels'])
         print(json.dumps({source: report['sources'][source]}, ensure_ascii=False), flush=True)
         if error and os.getenv('GITHUB_ACTIONS') == 'true':
             print(f'::warning title=Estate source retained::{source}: {error}')
@@ -86,7 +91,7 @@ def main():
             'shards': archive.shards}, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps(report, ensure_ascii=False), flush=True)
     # Healthy KV publication with retained source data is not a failed pipeline.
-    # Missing first-run national data and any KV publication failure still fail.
+    # Both Chengdu channels failing must alert, even with an older snapshot.
     return collection_exit_code(report, archive.manifest)
 
 

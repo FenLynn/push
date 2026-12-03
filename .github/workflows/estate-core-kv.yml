@@ -8,9 +8,19 @@ on:
       - core/macro_core_kv.py
       - scripts/collect_estate_core.py
       - tests/test_estate_core_kv.py
+      - tests/test_chengdu_public.py
       - .github/workflows/estate-core-kv.yml
+  schedule:
+    # Extra Chengdu snapshots at 23:17 and 00:17 Beijing time, in addition to
+    # the existing 07:00 / 12:30 / 20:00 finance dispatches. No D1 slot claim.
+    - cron: '17 15,16 * * *'
   workflow_dispatch:
     inputs:
+      source:
+        description: Source to collect
+        type: choice
+        options: [all, chengdu]
+        default: all
       history:
         description: Recheck full available official history
         type: boolean
@@ -32,8 +42,11 @@ jobs:
         with:
           env_text: ${{ secrets.PUSH_ENV_FILE }}
       - run: pip install requests==2.32.5 beautifulsoup4==4.14.3 python-dotenv==1.1.1 pypdf==6.3.0
-      - run: python -m unittest discover -s tests -p test_estate_core_kv.py
+      - run: |
+          python -m unittest discover -s tests -p '*core_kv.py'
+          python -m unittest discover -s tests -p test_chengdu_public.py
       - name: Official releases to immutable KV shards (no database)
         env:
           HISTORY: ${{ inputs.history && '--history' || '' }}
-        run: python scripts/collect_estate_core.py $HISTORY
+          SOURCE: ${{ github.event_name == 'schedule' && 'chengdu' || inputs.source || 'all' }}
+        run: python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY

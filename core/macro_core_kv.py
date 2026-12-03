@@ -94,6 +94,10 @@ class MacroKVArchive:
             self.shards[part] = value or {'version': 1, 'group': group, 'year': year, 'series': {}}
         return self.shards[part]
 
+    def should_replace(self, old, record, release):
+        published = release.get('publishedAt') or release.get('publishedDate') or ''
+        return not old or (old.get('publishedAt') or old.get('publishedDate') or '') <= published
+
     def ingest(self, release):
         group = release['group']
         if group not in self.groups or not release.get('records'):
@@ -148,13 +152,15 @@ class MacroKVArchive:
                 'source': release['source'], 'storage': 'kv', 'quality': record.get('quality', 'official'), 'points': {}})
             old = row['points'].get(date)
             # An older report must not supersede a more recently published revision.
-            published = release.get('publishedAt') or release.get('publishedDate') or ''
-            if old and (old.get('publishedAt') or old.get('publishedDate') or '') > published:
+            if not self.should_replace(old, record, release):
                 continue
             point = {'date': date, 'value': value, 'quality': record.get('quality', 'official'),
                 'publishedAt': release.get('publishedAt'), 'publishedDate': release.get('publishedDate'),
                 'sourceUrl': release['url'], 'releaseKey': key, 'collectedAt': self.now,
                 'firstSeenAt': old['firstSeenAt'] if old else self.now, 'schema': release['schema']}
+            for field in ('observedAt', 'observationStatus', 'sourceName'):
+                if field in record:
+                    point[field] = record[field]
             if old:
                 revisions = old.get('revisions', [])
                 if old['value'] != value or old.get('schema') != point['schema']:
@@ -198,6 +204,8 @@ class MacroKVArchive:
             values = [all_points[d] for d in sorted(all_points)]
             latest[sid] = {**meta, 'latest': values[-1] if values else None,
                            'previous': values[-2] if len(values) > 1 else None, 'count': len(values)}
+            if values and values[-1].get('sourceName'):
+                latest[sid].update(source=values[-1]['sourceName'], quality=values[-1]['quality'])
         self.manifest['series'] = sorted(latest.values(), key=lambda row: row['id'])
         self.manifest['generatedAt'] = self.now
         self.manifest['revision'] = digest({k: v for k, v in self.manifest.items() if k not in ('revision', 'generatedAt', 'sources')})

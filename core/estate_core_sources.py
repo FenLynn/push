@@ -20,6 +20,16 @@ PBC = 'https://www.pbc.gov.cn/goutongjiaoliu/113456/113469/index.html'
 class EstateKVArchive(MacroKVArchive):
     key, prefix, groups, domain = 'dashboard:estate-core:v1', 'estate:core:v1', GROUPS, 'estate'
 
+    def should_replace(self, old, record, release):
+        if old and release['group'] == 'estate_chengdu_transactions':
+            # An intraday republication must never overwrite an official daily
+            # observation. A later official release can settle the live snapshot.
+            if old.get('quality') != record.get('quality'):
+                return record.get('quality') == 'official'
+            if record.get('quality') == 'secondary':
+                return (old.get('observedAt') or '') <= record.get('observedAt', '')
+        return super().should_replace(old, record, release)
+
 
 def numeric(value):
     value = re.sub(r'\s|,', '', str(value))
@@ -233,8 +243,6 @@ class EstateClient(OfficialMacroClient):
                         raise ValueError('PBC report PDF link changed')
                     yield parse_mortgage_pdf(self.get(pdfs[0], True), pdfs[0], title, doc['publishedDate'])
         elif source == 'chengdu':
-            from core.chengdu_public import fetch_chengdu, parse_chengdu
-            records, date = parse_chengdu(fetch_chengdu(self.session))
-            yield {'group': 'estate_chengdu_transactions', 'url': 'https://blmp.cdzjryb.com/fplc_daas_portal/#/todayDeal',
-                   'title': f'成都市{date}全市住宅成交', 'text': str(records), 'schema': 'chengdu-citywide-residential-v1',
-                   'source': '成都市住建公开日成交（全市住宅）', 'records': records, 'publishedDate': None, 'publishedAt': None}
+            from core.chengdu_public import collect_chengdu
+            releases, self.chengdu_channels = collect_chengdu(self.session)
+            yield from releases

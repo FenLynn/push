@@ -6,13 +6,20 @@ import hmac
 import re
 import secrets
 import math
+import time
+
+import requests
+from bs4 import BeautifulSoup
 
 BASE = 'https://blmp.cdzjryb.com'
 RESOURCE = '/fcytx/qsmzq-all-api/qsmzq-zfytx-api/zjryb_mrcj'
+PUBLIC_PAGE = BASE + '/fplc_daas_portal/#/todayDeal'
+BACKUP_PAGE = 'https://www.cdgoufang.com/'
+CST = dt.timezone(dt.timedelta(hours=8))
 
 
 def fetch_chengdu(session, date=None):
-    response = session.get(BASE + '/fplc/Ticket/getTime', timeout=20)
+    response = session.get(BASE + '/fplc/Ticket/getTime', timeout=(8, 15))
     response.raise_for_status()
     try:
         timestamp = str((response.json().get('data') or {}).get('timestamp') or '')
@@ -29,7 +36,7 @@ def fetch_chengdu(session, date=None):
     response = session.post(BASE + '/fplc/Ticket/getDataWithLogin',
         json={'resource': RESOURCE, 'data': {'data': {'queryDate': query_date}}},
         headers={'X-Sign': signature, 'X-Timestamp': timestamp, 'X-Nonce': nonce,
-                 'Referer': BASE + '/fplc_daas_portal/#/todayDeal', 'Origin': BASE}, timeout=30)
+                 'Referer': PUBLIC_PAGE, 'Origin': BASE}, timeout=(8, 20))
     response.raise_for_status()
     payload = response.json()
     if not payload.get('success') or not (payload.get('data') or {}).get('success'):
@@ -64,3 +71,119 @@ def parse_chengdu(rows):
         result.append({'metric': metric, 'label': label, 'value': value, 'date': date,
                        'unit': unit, 'frequency': 'daily', 'quality': 'official'})
     return result, date
+
+
+def parse_public_backup(html, now=None):
+    """Read the public SSR tables, never execute Nuxt JS or infer missing zeros.
+
+    The page's first_hand / second_hand data explicitly uses trade_apartment_cnt
+    and trade_apartment_area. This is a republication, NOT official direct access.
+    The advertised timestamp is the observation cutoff, not a final daily total.
+    """
+    now = now or dt.datetime.now(CST)
+    soup = BeautifulSoup(html, 'html.parser')
+    card = soup.select_one('.home-header .card')
+    if not card or '数据来源于成都市城乡房产管理局' not in card.get_text('', strip=True):
+        raise ValueError('Chengdu backup attribution/structure changed')
+    if not all(field in html for field in ('first_hand:', 'second_hand:', 'trade_apartment_cnt:', 'trade_apartment_area:')):
+        raise ValueError('Chengdu backup residential field contract changed')
+    stamps = re.findall(r'实时更新[：:]\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})', card.get_text(' ', strip=True))
+    if len(stamps) != 1:
+        raise ValueError('Chengdu backup timestamp missing/ambiguous')
+    observed = dt.datetime.strptime(stamps[0], '%Y-%m-%d %H:%M').replace(tzinfo=CST)
+    if observed > now + dt.timedelta(minutes=5) or now - observed > dt.timedelta(hours=48):
+        raise ValueError('Chengdu backup timestamp stale/future')
+    fields = {'region_type': '全市', 'dated': observed.date().isoformat()}
+    found = set()
+    for item in card.select('.stats > .item'):
+        heading = item.select_one('.title')
+        name = heading.get_text('', strip=True) if heading else ''
+        prefix = {'商品房今日实时成交': 'spf', '二手房今日实时成交': 'clf'}.get(name)
+        if not prefix:
+            continue
+        if prefix in found:
+            raise ValueError('Chengdu backup duplicated transaction table')
+        found.add(prefix)
+        table = item.select_one('table')
+        headers = [cell.get_text('', strip=True) for cell in table.select('thead th')] if table else []
+        if headers.count('全市') != 1:
+            raise ValueError('Chengdu backup explicit citywide column missing')
+        city_index = headers.index('全市')
+        parsed = set()
+        for tr in table.select('tbody tr'):
+            cells = [cell.get_text('', strip=True) for cell in tr.select('td')]
+            key = {'套数(套)': 'countnum', '面积(㎡)': 'area'}.get(cells[0] if cells else '')
+            if not key:
+                continue
+            if key in parsed or len(cells) != len(headers):
+                raise ValueError('Chengdu backup table columns changed')
+            parsed.add(key)
+            value = cells[city_index].replace(',', '')
+            if not re.fullmatch(r'\d+(?:\.\d+)?', value):
+                raise ValueError('Chengdu backup citywide value missing')
+            fields[f'{prefix}_{key}'] = value
+            # Where both subdivisions are explicit, their sum must agree.
+            parts = [cells[headers.index(label)].replace(',', '') for label in ('中心城区', '郊区新城') if label in headers]
+            if len(parts) == 2 and all(re.fullmatch(r'\d+(?:\.\d+)?', part) for part in parts):
+                if abs(sum(map(float, parts)) - float(value)) > (0 if key == 'countnum' else .021):
+                    raise ValueError('Chengdu backup citywide/subdivision mismatch')
+        if parsed != {'countnum', 'area'}:
+            raise ValueError('Chengdu backup count/area missing')
+    if found != {'spf', 'clf'}:
+        raise ValueError('Chengdu backup requires both new and secondhand tables')
+    records, date = parse_chengdu([fields])
+    for record in records:
+        record.update(quality='secondary', observedAt=observed.isoformat(timespec='seconds'),
+                      observationStatus='intraday', sourceName='购房通公开成交页（转引成都房管数据）')
+    return {'group': 'estate_chengdu_transactions', 'url': BACKUP_PAGE,
+            'title': f'成都全市住宅成交 · 截至{stamps[0]}',
+            'text': card.get_text(' ', strip=True), 'schema': 'chengdu-public-republication-v1',
+            'source': '购房通公开成交页（转引成都房管数据）', 'records': records,
+            'publishedDate': date, 'publishedAt': observed.isoformat(timespec='seconds')}
+
+
+def _bounded(call):
+    for attempt in range(2):
+        try:
+            return call()
+        except requests.RequestException as exc:
+            status = getattr(exc.response, 'status_code', None)
+            # Never retry an explicit access denial or attempt to bypass it.
+            if attempt or (status is not None and status not in (408, 429, 500, 502, 503, 504)):
+                raise
+            time.sleep(2)
+
+
+def collect_chengdu(session, now=None):
+    """Independent public fallback with provenance; official data wins per date."""
+    now = now or dt.datetime.now(CST)
+    channels, releases = {}, []
+    try:
+        records, date = parse_chengdu(_bounded(lambda: fetch_chengdu(session)))
+        if now.date() - dt.date.fromisoformat(date) > dt.timedelta(days=2):
+            raise ValueError('Chengdu official observation is stale')
+        for record in records:
+            record.update(sourceName='成都市住建公开日成交（全市住宅）',
+                          observationStatus='intraday' if date == now.date().isoformat() else 'daily')
+        releases.append({'group': 'estate_chengdu_transactions', 'url': PUBLIC_PAGE,
+            'title': f'成都市{date}全市住宅成交', 'text': str(records), 'schema': 'chengdu-citywide-residential-v1',
+            'source': '成都市住建公开日成交（全市住宅）', 'records': records, 'publishedDate': None, 'publishedAt': None})
+        channels['official'] = {'status': 'ok', 'date': date}
+    except (requests.RequestException, ValueError, TypeError) as exc:
+        channels['official'] = {'status': 'unavailable', 'error': type(exc).__name__ + ': ' + str(exc)[-140:]}
+    # Official often publishes yesterday; also preserve today's live snapshot.
+    if not releases or releases[-1]['records'][0]['date'] < now.date().isoformat():
+        try:
+            def read_backup():
+                response = session.get(BACKUP_PAGE, timeout=(8, 20))
+                response.raise_for_status()
+                response.encoding = 'utf-8'
+                return response.text
+            backup = parse_public_backup(_bounded(read_backup), now)
+            releases.append(backup)
+            channels['public_backup'] = {'status': 'ok', 'date': backup['publishedDate'], 'observedAt': backup['publishedAt']}
+        except (requests.RequestException, ValueError, TypeError) as exc:
+            channels['public_backup'] = {'status': 'unavailable', 'error': type(exc).__name__ + ': ' + str(exc)[-140:]}
+    if not releases:
+        raise ValueError('Chengdu sources unavailable: ' + '; '.join(f'{key}: {value["error"]}' for key, value in channels.items()))
+    return releases, channels
