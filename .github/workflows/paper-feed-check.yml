@@ -1,0 +1,35 @@
+name: Paper feed source checks (read-only)
+
+on:
+  push:
+    paths:
+      - 'core/paper_feed_sources.py'
+      - 'config/default.ini'
+      - 'config/feeds.json'
+      - 'scripts/check_paper_feed_sources.py'
+      - 'tests/test_paper_feed_sources.py'
+      - '.github/workflows/paper-feed-check.yml'
+  pull_request:
+    paths:
+      - 'core/paper_feed_sources.py'
+      - 'tests/test_paper_feed_sources.py'
+      - '.github/workflows/paper-feed-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  public-source-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install source parser dependencies only
+        run: pip install requests==2.32.5 feedparser==6.0.12
+      - name: Offline source integrity tests
+        run: python -m unittest discover -s tests -p test_paper_feed_sources.py -v
+      - name: Public source GET checks (no database or delivery imports)
+        run: python scripts/check_paper_feed_sources.py

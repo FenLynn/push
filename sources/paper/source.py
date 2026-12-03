@@ -31,6 +31,7 @@ import xml.etree.ElementTree as ET
 from core.env import get_env_config
 from core.config import config
 from core.llm_factory import LLMFactory
+from core.paper_feed_sources import fetch_supported_feed
 
 
 class PaperSource(BaseSource):
@@ -1014,6 +1015,25 @@ class PaperSource(BaseSource):
         title = feed_info['title']
         url = feed_info['url']
         f_type = feed_info['type']
+
+        # The same public source adapter is used by ingestion and the legacy
+        # direct-RSS fallback, so ORCID JSON never reaches the XML parser.
+        try:
+            supported = fetch_supported_feed(url, retention_days=7)
+        except (requests.RequestException, ValueError, TypeError, KeyError) as error:
+            print(f'[Paper] Source unavailable for {title}: {type(error).__name__}')
+            return None
+        if supported is not None:
+            articles = []
+            for entry in supported.entries:
+                stamp = entry.get('published_parsed') or entry.get('updated_parsed')
+                if not stamp:
+                    continue
+                articles.append({'title': entry.title, 'link': entry.link,
+                                 'datetime': datetime(*stamp[:6]),
+                                 'content': entry.get('summary', '')})
+            return {'journal': title, 'articles': articles, 'type': f_type,
+                    'source': supported.get('source_audit', {})}
         
         max_retries = 3
         timeout = 30 # 放宽到 30s
