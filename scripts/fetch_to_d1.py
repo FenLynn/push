@@ -20,6 +20,7 @@ try:
     from core.config import config
     from core.d1_client import D1Client
     from core.kv_client import CloudflareKVClient
+    from core.paper_feed_sources import fetch_supported_feed
     
     # Load .env explicitly for local run
     load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), '.env'))
@@ -1074,8 +1075,12 @@ def build_entry_content(entry, link=''):
     doi = extract_entry_doi(entry)
     authors = extract_entry_authors(entry)
     volume_issue = extract_volume_issue(link)
-    metadata_source = merge_metadata_sources('feed')
-    if link and (not doi or not strip_html_text(body) or not authors):
+    structured_source = getattr(entry, 'metadata_source', '')
+    structured = structured_source in {'orcid', 'crossref-journal'}
+    metadata_source = merge_metadata_sources('feed', structured_source if structured else '')
+    if structured:
+        volume_issue = {'volume': entry.get('volume', ''), 'issue': entry.get('issue', '')}
+    if link and not structured and (not doi or not strip_html_text(body) or not authors):
         article_meta = fetch_article_metadata(link)
         if not doi:
             doi = normalize_doi(article_meta.get('doi') or '')
@@ -1084,14 +1089,15 @@ def build_entry_content(entry, link=''):
         if not strip_html_text(body) and article_meta.get('abstract'):
             body = f'<p>{html.escape(article_meta["abstract"])}</p>'
         metadata_source = merge_metadata_sources(metadata_source, 'page')
-    content = build_article_content(body, doi=doi, authors=authors, volume=volume_issue['volume'], issue=volume_issue['issue'])
+    pages = entry.get('pages', '') if structured else ''
+    content = build_article_content(body, doi=doi, authors=authors, volume=volume_issue['volume'], issue=volume_issue['issue'], pages=pages)
     return {
         'content': content,
         'doi': normalize_doi(doi),
         'authors': clean_authors_text(authors),
         'volume': volume_issue['volume'],
         'issue': volume_issue['issue'],
-        'pages': '',
+        'pages': pages,
         'metadata_source': metadata_source,
     }
 
@@ -1557,6 +1563,12 @@ def export_optics_snapshot(snapshot, kv_client):
     print(f"Optics snapshot saved locally: {out_path}")
 
 def fetch_feed(feed_url, max_retries=3):
+    try:
+        supported = fetch_supported_feed(feed_url, retention_days=ARTICLE_RETENTION_DAYS)
+        if supported is not None:
+            return supported
+    except (requests.RequestException, ValueError, TypeError, KeyError) as error:
+        return feedparser.FeedParserDict(entries=[], source_error=str(error)[:180])
     """Fetch a single feed with retries"""
     for attempt in range(max_retries):
         try:
@@ -1584,13 +1596,14 @@ def process_feed_and_insert(feed, d1_client, batch_id=''):
     
     print(f"Processing {feed['title']}...")
     parsed = fetch_feed(feed['url'])
-    if not parsed:
+    if not parsed or getattr(parsed, 'source_error', ''):
         print(f"Failed to fetch {feed['title']}")
         return {
             'feed': feed['title'],
             'inserted': 0,
             'skipped_old': 0,
             'fetch_failed': True,
+            'source_error': getattr(parsed, 'source_error', '') if parsed else '',
             'latest_entry_at': '',
             'latest_entry_date_source': '',
             'latest_entry_title': '',
@@ -1738,6 +1751,7 @@ def process_feed_and_insert(feed, d1_client, batch_id=''):
         'inserted': count,
         'skipped_old': skipped_old,
         'fetch_failed': False,
+        'source': getattr(parsed, 'source_audit', {}),
         'latest_entry_at': latest_entry_dt.strftime('%Y-%m-%d %H:%M:%S') if latest_entry_dt else '',
         'latest_entry_date_source': latest_entry_date_source,
         'latest_entry_title': latest_entry_title,
@@ -1883,6 +1897,9 @@ def main():
 
     after_markers = get_ingest_time_markers(d1)
     ingest_health = evaluate_ingest_health(before_markers, after_markers, total_new, fetch_failed_total)
+    partial_sources = sum(bool(item.get('source', {}).get('partial')) for item in per_feed_stats)
+    if partial_sources:
+        ingest_health['reasons'].append(f'partial_source_total={partial_sources}')
 
     ingest_summary = {
         'generatedAt': datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ'),
@@ -1892,6 +1909,10 @@ def main():
         'insertedTotal': total_new,
         'skippedOldTotal': total_skipped_old,
         'fetchFailedTotal': fetch_failed_total,
+        'fallbackTotal': sum(item.get('source', {}).get('adapter') == 'crossref-journal-fallback' for item in per_feed_stats),
+        'partialSourceTotal': partial_sources,
+        'sourceIssues': [{'feed': item['feed'], 'error': item.get('source_error', ''), 'source': item.get('source', {})}
+                         for item in per_feed_stats if item.get('fetch_failed') or item.get('source', {}).get('partial')],
         'health': ingest_health,
         'articleSeenBackfill': article_seen_backfill_summary,
         'articleStateSync': article_state_sync_summary,

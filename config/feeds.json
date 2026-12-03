@@ -36,17 +36,17 @@
   },
   {
     "title": "ieee journal of quantum electronics",
-    "url": "https://rsshub.pseudoyu.com/ieee/journal/3",
+    "url": "https://ieeexplore.ieee.org/rss/TOC3.XML",
     "type": "journal"
   },
   {
     "title": "ieee photonics journal",
-    "url": "https://rsshub.pseudoyu.com/ieee/journal/4563994",
+    "url": "https://ieeexplore.ieee.org/rss/TOC4563994.XML",
     "type": "journal"
   },
   {
     "title": "ieee photonics technology letters",
-    "url": "https://rsshub.pseudoyu.com/ieee/journal/68",
+    "url": "https://ieeexplore.ieee.org/rss/TOC68.XML",
     "type": "journal"
   },
   {
@@ -196,27 +196,27 @@
   },
   {
     "title": "红外与激光工程",
-    "url": "http://irla.cn/rss/current.xml",
+    "url": "https://www.spacejournal.cn/hwyjggc/rss/current.xml",
     "type": "journal"
   },
   {
     "title": "曾令发",
-    "url": "https://rsshub.pseudoyu.com/orcid/0000-0001-6787-2987",
+    "url": "https://pub.orcid.org/v3.0/0000-0001-6787-2987/works",
     "type": "researcher"
   },
   {
     "title": "李峰云",
-    "url": "https://rsshub.pseudoyu.com/orcid/0000-0002-8995-8463",
+    "url": "https://pub.orcid.org/v3.0/0000-0002-8995-8463/works",
     "type": "researcher"
   },
   {
     "title": "陶汝茂",
-    "url": "https://rsshub.pseudoyu.com/orcid/0000-0002-7458-0074",
+    "url": "https://pub.orcid.org/v3.0/0000-0002-7458-0074/works",
     "type": "researcher"
   },
   {
     "title": "黄良金",
-    "url": "https://rsshub.pseudoyu.com/orcid/0000-0001-9119-0345",
+    "url": "https://pub.orcid.org/v3.0/0000-0001-9119-0345/works",
     "type": "researcher"
   }
 ]
