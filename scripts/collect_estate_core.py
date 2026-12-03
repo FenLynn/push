@@ -1,12 +1,23 @@
 """Official estate -> KV, including bounded first-run history. Never imports D1."""
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.macro_core_kv import MemoryKV
 from core.estate_core_sources import EstateKVArchive, EstateClient, parse_prices, parse_activity
+
+STATUS_GROUPS = {'nbs': ['realestate', 'estate_chengdu_price', 'estate_xian_price', 'estate_sales', 'estate_supply', 'estate_funding'],
+                 'land': ['estate_land'], 'credit': ['estate_credit'], 'chengdu': ['estate_chengdu_transactions']}
+
+
+def collection_exit_code(report, manifest):
+    """A preserved snapshot is an explicit degraded result, not an ingestion outage."""
+    available = {row['group'] for row in manifest['series'] if row.get('latest')}
+    return int(any(info['error'] and any(group not in available for group in STATUS_GROUPS[source])
+                   for source, info in report['sources'].items() if source != 'chengdu'))
 
 
 def main():
@@ -27,8 +38,7 @@ def main():
     archive, client = EstateKVArchive(kv), EstateClient()
     report = {'storage': 'kv', 'dryRun': args.dry_run, 'sources': {}}
     sources = ['nbs', 'land', 'credit', 'chengdu'] if args.source == 'all' else [args.source]
-    status_groups = {'nbs': ['realestate', 'estate_chengdu_price', 'estate_xian_price', 'estate_sales', 'estate_supply', 'estate_funding'],
-                     'land': ['estate_land'], 'credit': ['estate_credit'], 'chengdu': ['estate_chengdu_transactions']}
+    status_groups = STATUS_GROUPS
     for source in sources:
         count, error = 0, None
         history = args.history or not any(s['group'] in status_groups[source] for s in archive.original['series'])
@@ -52,13 +62,16 @@ def main():
             if not count and not (args.verified_index and source == 'nbs'):
                 raise ValueError('No accepted official releases')
         except Exception as exc:
-            error = str(exc)[:180]
+            error = (type(exc).__name__ + ': ' + str(exc)[-145:])[:180]
         for group in status_groups[source]:
             archive.source_status(group, error)
         report['sources'][source] = {'releases': count, 'status': 'retained' if error else 'ok', 'error': error}
         print(json.dumps({source: report['sources'][source]}, ensure_ascii=False), flush=True)
+        if error and os.getenv('GITHUB_ACTIONS') == 'true':
+            print(f'::warning title=Estate source retained::{source}: {error}')
     # Publish source health even on first-run empty sources; no empty successful observations.
     report.update(archive.publish())
+    report['degraded'] = any(info['error'] for info in report['sources'].values())
     report['coverage'] = []
     for meta in archive.manifest['series']:
         points = []
@@ -72,8 +85,9 @@ def main():
         Path(args.output).write_text(json.dumps({'report': report, 'manifest': archive.manifest,
             'shards': archive.shards}, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps(report, ensure_ascii=False), flush=True)
-    # A documented inaccessible city source does not invalidate national observations.
-    return int(any(v['status'] != 'ok' for k, v in report['sources'].items() if k != 'chengdu'))
+    # Healthy KV publication with retained source data is not a failed pipeline.
+    # Missing first-run national data and any KV publication failure still fail.
+    return collection_exit_code(report, archive.manifest)
 
 
 if __name__ == '__main__':

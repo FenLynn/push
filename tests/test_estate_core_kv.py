@@ -6,6 +6,7 @@ import unittest
 from core.estate_core_sources import EstateKVArchive, numeric, report_date, parse_prices, parse_activity, parse_land, parse_loans
 from core.chengdu_public import parse_chengdu
 from core.macro_core_kv import MemoryKV
+from scripts.collect_estate_core import collection_exit_code
 
 
 def html(title, body):
@@ -13,6 +14,11 @@ def html(title, body):
 
 
 class EstateTests(unittest.TestCase):
+    def test_degraded_source_is_visible_but_existing_snapshot_is_not_an_outage(self):
+        report = {'sources': {'land': {'error': 'HTTP 502'}}}
+        self.assertEqual(collection_exit_code(report, {'series': []}), 1)
+        self.assertEqual(collection_exit_code(report, {'series': [{'group':'estate_land','latest':{'value':0}}]}), 0)
+
     def test_database_import_forbidden(self):
         code = """import importlib.abc,sys
 class Block(importlib.abc.MetaPathFinder):
