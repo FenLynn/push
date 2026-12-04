@@ -1,0 +1,95 @@
+import copy
+import datetime as dt
+import subprocess
+import sys
+import unittest
+
+import json
+from urllib.parse import urlparse, parse_qs
+from core.market_native_recovery import (jsonp_rows, parse_daily, parse_margin, parse_monthly_valuation,
+                                        parse_yahoo, MarketNativeClient, SCHEMA, same_day_equity_yield_spread)
+from core.macro_core_kv import MacroKVArchive, MemoryKV
+from scripts.collect_market_native import ingest_native
+
+
+class NativeRecoveryTests(unittest.TestCase):
+    def test_jsonp_is_only_parsed_never_executed_and_conflicts_are_rejected(self):
+        data = jsonp_rows('/* script must not execute */ var x=([{"d":"2021-01-08","c":"26805"}]);')
+        records = parse_daily(data, 'd', 'c', 'futures_price', 'TEST ONLY', '元/公斤', 1000)
+        self.assertEqual(records[0]['value'], 26.805)
+        self.assertEqual(records[0]['frequency'], 'daily')
+        with self.assertRaises(ValueError):
+            parse_daily(data + [{'d': '2021-01-08', 'c': 1}], 'd', 'c', 'futures_price', 'TEST', '元/公斤', 1000)
+
+    def test_margin_uses_both_markets_same_day_and_declared_yuan_units_only(self):
+        keys = [{'name': '融资买入额', 'unit': '元'}, {'name': '融资余额', 'unit': '元'}]
+        sh = {'keys': keys, 'values': {'2010-03-31': [1e8, 2e8], '2010-04-01': [1e8, 3e8]}}
+        sz = {'keys': keys, 'values': {'2010-03-31': [3e8, 4e8], '2010-04-02': [1e8, 0]}}
+        records = parse_margin(sh, sz)
+        self.assertEqual({r['metric']: r['value'] for r in records}, {'margin_balance': 6, 'margin_buy': 4})
+        self.assertEqual({r['date'] for r in records}, {'2010-03-31'})
+        changed = copy.deepcopy(sz); changed['keys'][0]['unit'] = '亿元'
+        with self.assertRaises(ValueError): parse_margin(sh, changed)
+
+    def test_original_monthly_valuation_dates_are_not_expanded_or_averaged(self):
+        records = parse_monthly_valuation([{'date': '2024-05-30', 'pe': 13.21}, {'date': '2024-05-31', 'pe': 13.18}], [('pe', 'pe', 'TEST')])
+        self.assertEqual([(r['date'], r['value']) for r in records], [('2024-05-30', 13.21), ('2024-05-31', 13.18)])
+        self.assertTrue(all(r['frequency'] == 'monthly' for r in records))
+        with self.assertRaises(ValueError):
+            parse_monthly_valuation([{'date': f'2024-05-{d:02}', 'pe': 13} for d in range(1, 20)], [('pe', 'pe', 'TEST')])
+
+    def test_unclosed_us_session_is_not_a_daily_closing_observation(self):
+        payload = {'chart': {'result': [{'meta': {'symbol': '^SOX', 'exchangeTimezoneName': 'America/New_York',
+            'currentTradingPeriod': {'regular': {'start': 1704205800, 'end': 1704229200}}},
+            'timestamp': [1704119400, 1704205800], 'indicators': {'quote': [{'close': [100, 101]}]}}]}}
+        rows = parse_yahoo(payload, '^SOX', 'close', 'TEST', now=1704210000)
+        self.assertEqual([r['value'] for r in rows], [100])
+        with self.assertRaises(ValueError): parse_yahoo(payload, 'WRONG', 'close', 'TEST')
+
+    def test_equity_yield_spread_uses_only_same_day_observations_not_nearest_or_future_rates(self):
+        values = [{'date': '2026-01-31', 'middleTtmPe': 20}, {'date': '2026-02-28', 'middleTtmPe': 25}]
+        rows = same_day_equity_yield_spread(values, {'2026-01-30': 2, '2026-02-28': 1.8})
+        self.assertEqual([(r['date'], r['value']) for r in rows], [('2026-02-28', 2.2)])
+        self.assertEqual(rows[0]['quality'], 'derived')
+
+    def test_index_windows_are_bounded_and_cached_but_never_truncated(self):
+        client = MarketNativeClient(); calls = []
+        def get(url):
+            calls.append(url); params = parse_qs(urlparse(url).query)['param'][0].split(',')
+            code, start, end = params[0], dt.date.fromisoformat(params[2]), dt.date.fromisoformat(params[3])
+            rows = []
+            while start <= end:
+                if start.weekday() < 5: rows.append([start.isoformat(), 1, 2])
+                start += dt.timedelta(days=1)
+            return json.dumps({'code': 0, 'data': {code: {'day': rows}}})
+        client.get = get
+        _, rows, _ = client.index_close('000300.SS', 'close', 'TEST ONLY')
+        self.assertEqual(rows[0]['date'], '2005-01-03')
+        n = len(calls)
+        client.index_close('000300.SS', 'comparison', 'TEST ONLY')
+        self.assertEqual(len(calls), n)
+        self.assertGreater(len(rows), 365)
+
+    def test_incremental_window_retains_all_previously_imported_history(self):
+        url = 'https://datacenter-web.eastmoney.com/test'
+        data = {'group': 'commodityindex', 'url': url, 'source': 'TEST ONLY', 'schema': SCHEMA, 'text': 'TEST',
+                'publishedAt': None, 'publishedDate': None,
+                'records': parse_daily([{'date': '2011-12-05', 'value': 999}, {'date': '2026-12-03', 'value': 1000}], 'date', 'value', 'index', 'TEST', '点')}
+        kv = MemoryKV(); first = MacroKVArchive(kv); ingest_native(first, data); first.publish()
+        second = MacroKVArchive(kv); update = copy.deepcopy(data)
+        update['records'].append({**update['records'][-1], 'date': '2026-12-04', 'value': 1001})
+        ingest_native(second, update); second.publish()
+        self.assertEqual(second.manifest['series'][0]['count'], 3)
+        self.assertEqual(second.manifest['series'][0]['firstDate'], '2011-12-05')
+        self.assertEqual(second.manifest['series'][0]['latest']['value'], 1001)
+
+    def test_new_entrypoint_never_imports_sql_or_legacy_collectors(self):
+        code = '''import importlib.abc,sys
+class Block(importlib.abc.MetaPathFinder):
+ def find_spec(self,fullname,path,target=None):
+  if any(x in fullname.lower() for x in ('d1_client','data_archive','sqlite','sources.finance','finance_funding')):raise RuntimeError('Database forbidden')
+sys.meta_path.insert(0,Block())
+import scripts.collect_market_native,core.market_native_recovery
+'''
+        result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)

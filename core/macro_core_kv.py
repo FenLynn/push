@@ -19,7 +19,8 @@ GROUPS = {'policyfunds', 'creditstructure', 'industryprofit', 'fxflows',
           'pmistructure', 'coreprices', 'householdincome', 'capacity', 'materialprices',
           'foodprices', 'globalenergy', 'globalmetals', 'globalagri', 'globalfertilizer',
           'energyphysical', 'dollarfunding', 'reporates', 'usrealrates', 'pig',
-          'shibor', 'bond', 'crossborder', 'forex', 'sugar'}
+          'shibor', 'bond', 'crossborder', 'forex', 'sugar', 'commodityindex',
+          'energyindex', 'commodity', 'sox', 'margin', 'marketpe', 'marketreview'}
 
 
 def packed(value):

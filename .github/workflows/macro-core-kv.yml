@@ -9,6 +9,8 @@ on:
       - core/kv_client.py
       - core/pig_history_source.py
       - core/long_market_history.py
+      - core/market_native_recovery.py
+      - scripts/collect_market_native.py
       - scripts/collect_macro_core.py
       - scripts/backfill_macro_history.py
       - scripts/audit_macro_history.py
@@ -20,6 +22,7 @@ on:
       - tests/test_macro_history_backfill.py
       - tests/test_long_market_history.py
       - tests/test_macro_remaining.py
+      - tests/test_market_native_recovery.py
       - .github/workflows/macro-core-kv.yml
   workflow_dispatch:
     inputs:
@@ -62,6 +65,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_macro_history_backfill.py
       - run: python -m unittest discover -s tests -p test_long_market_history.py
       - run: python -m unittest discover -s tests -p test_macro_remaining.py
+      - run: python -m unittest discover -s tests -p test_market_native_recovery.py
       - uses: actions/cache/restore@v4
         id: history-cache
         with:
@@ -72,6 +76,8 @@ jobs:
         run: python scripts/collect_macro_core.py --source pig --backfill --report artifacts/macro-pig-history.json
       - name: Repair verified forex history and first OMO release (KV only)
         run: python scripts/repair_macro_remaining.py --publish --report artifacts/macro-remaining-repair.json
+      - name: Recover native market frequencies without expanding monthly averages
+        run: python scripts/collect_market_native.py --report artifacts/macro-native-recovery.json
       - name: Scan public histories once and resume a bounded publication batch
         run: python scripts/backfill_macro_history.py --scan --publish --budget 2000 --report artifacts/macro-history-resume.json
       - uses: actions/cache/save@v4
