@@ -1,0 +1,12 @@
+name: "Finance: Native valuation daily update"
+on:
+  schedule:
+    # 08:05 Beijing, shortly after the free daily KV operation budget resets.
+    - cron: '5 0 * * *'
+  workflow_dispatch:
+jobs:
+  valuation:
+    uses: ./.github/workflows/macro-core-kv.yml
+    with:
+      source: valuation
+    secrets: inherit

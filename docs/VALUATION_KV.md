@@ -54,6 +54,10 @@ after successful publication. Retry reuse checks the parent manifest revision
 and exact immutable part hashes; completed staged keys are not written again.
 The workflow exposes a deferred-publication failure instead of claiming data is
 live. This step does not prevent unrelated collectors from attempting updates.
+The small valuation-only daily job runs at 08:05 Beijing after the UTC daily
+budget reset, reusing the same single-writer workflow/cache. Existing full
+finance dispatches can still refresh recent values; unchanged history adds no
+new snapshot. Scheduling is not an assertion that a source publishes every day.
 
 ## Checks
 

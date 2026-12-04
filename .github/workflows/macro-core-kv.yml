@@ -47,6 +47,10 @@ on:
         default: false
         type: boolean
   workflow_call:
+    inputs:
+      source:
+        type: string
+        default: all
 concurrency:
   group: macro-core-kv-single-writer
   cancel-in-progress: false
@@ -82,12 +86,16 @@ jobs:
         continue-on-error: true
         run: python scripts/collect_valuation.py --staging-dir artifacts/macro-history-staging/valuation --report artifacts/valuation-coverage.json
       - name: Restore complete hog weekly history first (KV only)
+        if: inputs.source != 'valuation'
         run: python scripts/collect_macro_core.py --source pig --backfill --report artifacts/macro-pig-history.json
       - name: Repair verified forex history and first OMO release (KV only)
+        if: inputs.source != 'valuation'
         run: python scripts/repair_macro_remaining.py --publish --report artifacts/macro-remaining-repair.json
       - name: Recover native market frequencies without expanding monthly averages
+        if: inputs.source != 'valuation'
         run: python scripts/collect_market_native.py --report artifacts/macro-native-recovery.json
       - name: Scan public histories once and resume a bounded publication batch
+        if: inputs.source != 'valuation'
         run: python scripts/backfill_macro_history.py --scan --publish --budget 2000 --report artifacts/macro-history-resume.json
       - uses: actions/cache/save@v4
         if: always()
@@ -95,8 +103,10 @@ jobs:
           path: artifacts/macro-history-staging
           key: macro-history-v2-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Resume verified historical staging before new collection (KV only)
+        if: inputs.source != 'valuation'
         run: python scripts/recover_macro_staging.py --group materialprices --publish --report artifacts/market-staging-recovery.json
       - name: Incrementally collect official releases (KV only, no D1)
+        if: inputs.source != 'valuation'
         env:
           SOURCE: ${{ inputs.source || 'all' }}
           PAGES: ${{ inputs.pages || '3' }}
