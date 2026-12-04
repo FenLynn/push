@@ -23,6 +23,8 @@ def main():
     if args.dry_run:
         kv = MemoryKV()
     else:
+        from dotenv import load_dotenv
+        load_dotenv(Path(__file__).resolve().parents[1] / '.env', override=False)
         from core.kv_client import CloudflareKVClient
         class ValuationKV(CloudflareKVClient):
             def delete(self, key):
