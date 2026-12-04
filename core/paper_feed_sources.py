@@ -212,7 +212,7 @@ def parse_irla_current(data, *, now):
     if not all(re.fullmatch(r'\d{1,4}', value) for value in (year, volume, issue)):
         raise SourceReadError('publisher issue identifiers unavailable')
     publication = _irla_issue_date(catalog.get('publishDate'))
-    if publication.year != int(year) or publication > now:
+    if publication.astimezone(timezone(timedelta(hours=8))).year != int(year) or publication > now:
         raise SourceReadError('publisher issue publication date inconsistent')
     entries, seen = [], set()
     for item in records:

@@ -36,7 +36,7 @@ Micromachines、Photonics 的 Crossref 备用读取在两轮中均启用且没�
 - 无新增 Token、Secret、API 权限、数据库结构、KV 键、Cron 或采集频率。仍使用既有每 6 小时自然 RSS 调度，不手工重跑 RSS、Paper 或任何推送任务。
 - 红外与激光工程每轮最多 1 次官方 RSS GET + 1 次固定公开目录读取 POST；无重试、无分页、最多 60 条、响应上限 4 MiB。读请求连接超时 5 秒、读取超时 20 秒；不跟随重定向，不携带 Authorization。每天最多增加 4 次目录读取；实测总计约 3.6 MB/天，不逐篇请求。
 - 日期或响应结构无效、期刊/卷期不匹配、HTTP 失败均保持失败；条数达到上限或官方总数超过返回数时标为 partial，不当作完整覆盖。
-- 本地 `python -m pytest tests/test_paper_feed_sources.py tests/test_paper_feed_integration.py tests/test_paper_dedup.py -q`：53 项通过，覆盖原有去重、直接读取后备与旧文不入库。
+- 本地 `python -m pytest tests/test_paper_feed_sources.py tests/test_paper_feed_integration.py tests/test_paper_dedup.py -q`：54 项通过，覆盖原有去重、直接读取后备、旧文不入库及北京时间跨年目录校验。
 - 分支 GitHub 只读验证增加红外与激光工程到必须可读的名单，不再豁免；物理学报仍是唯一明确未恢复项。检查脚本不导入业务 .env、数据库客户端或推送通道。发布前必须核实 GitHub runner 的目录读取结果。
 - 基线为 `2f455cb`。本次作为独立提交发布，回滚仅 revert 该提交并正常推送，保留其他宏观历史等并行修改；不用改 Secret、删 KV、清数据库或重置主分支。
 

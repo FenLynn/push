@@ -188,6 +188,13 @@ class FeedSourcesTest(unittest.TestCase):
             with self.assertRaises(SourceReadError):
                 parse_irla_current(result, now=NOW)
 
+    def test_irla_new_year_issue_uses_publisher_timezone_for_year_validation(self):
+        data = irla_issue('Jan 1, 2026 12:00:00 AM')
+        data['data']['catalog']['issue'] = '1'
+        data['data']['pagerFilter']['records'][0]['issue'] = '1'
+        parsed = parse_irla_current(data, now=NOW)
+        self.assertEqual(tuple(parsed.entries[0].published_parsed[:6]), (2025, 12, 31, 16, 0, 0))
+
     def test_irla_item_bound_and_truncation_are_explicit(self):
         data = irla_issue()
         data['data']['pagerFilter']['totalrecord'] = 100
