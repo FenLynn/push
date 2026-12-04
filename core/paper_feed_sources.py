@@ -13,12 +13,14 @@ import requests
 USER_AGENT = 'Push-PaperFeeds/1.0 (+https://github.com/FenLynn/push)'
 MAX_BODY_BYTES = 4 * 1024 * 1024
 MAX_CROSSREF_ITEMS = 100
+MAX_IRLA_ITEMS = 60
 ORCID_URL = re.compile(r'https://pub\.orcid\.org/v3\.0/(\d{4}-\d{4}-\d{4}-\d{3}[\dX])/works')
 JOURNAL_FALLBACKS = {
     'https://www.mdpi.com/rss/journal/micromachines': '2072-666X',
     'https://www.mdpi.com/rss/journal/photonics': '2304-6732',
 }
 IRLA_FEED = 'https://www.spacejournal.cn/hwyjggc/rss/current.xml'
+IRLA_CURRENT = 'https://www.spacejournal.cn/hwyjggc/data/tplData'
 ACTA_FEED = 'https://wulixb.iphy.ac.cn/rss/current.xml'
 
 
@@ -30,6 +32,10 @@ def _body(url, *, get, accept, params=None):
     # No credentials, redirects, pagination, article-page scraping or retries.
     response = get(url, params=params, headers={'User-Agent': USER_AGENT, 'Accept': accept},
                    timeout=(5, 20), allow_redirects=False, stream=True)
+    return _response_body(response)
+
+
+def _response_body(response):
     try:
         if response.status_code != 200:
             raise SourceReadError(f'HTTP {response.status_code}')
@@ -174,18 +180,94 @@ def _rss(body):
     return parsed
 
 
-def fetch_supported_feed(url, *, retention_days, get=None, now=None):
+def _irla_issue_date(value):
+    # The public catalogue is in Asia/Shanghai. Its timestamp has been checked
+    # against the same issue's epoch-millisecond value on the publisher homepage.
+    match = re.fullmatch(r'([A-Z][a-z]{2}) (\d{1,2}), (\d{4}) (\d{1,2}):(\d{2}):(\d{2}) (AM|PM)', str(value or ''))
+    if not match:
+        raise SourceReadError('publisher issue publication date unavailable')
+    month, day, year, hour, minute, second, half = match.groups()
+    months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    try:
+        if not 1 <= int(hour) <= 12:
+            raise ValueError('invalid hour')
+        return datetime(int(year), months.index(month) + 1, int(day),
+                        int(hour) % 12 + (12 if half == 'PM' else 0), int(minute), int(second),
+                        tzinfo=timezone(timedelta(hours=8))).astimezone(timezone.utc)
+    except ValueError as error:
+        raise SourceReadError('invalid publisher issue publication date') from error
+
+
+def parse_irla_current(data, *, now):
+    payload = data.get('data')
+    if data.get('result') != 'success' or not isinstance(payload, dict):
+        raise SourceReadError('publisher current-issue response unavailable')
+    catalog, pager = payload.get('catalog'), payload.get('pagerFilter')
+    if not isinstance(catalog, dict) or not isinstance(pager, dict) or not isinstance(pager.get('records'), list):
+        raise SourceReadError('invalid publisher current-issue structure')
+    records = pager['records']
+    if len(records) > MAX_IRLA_ITEMS:
+        raise SourceReadError('publisher current-issue sample exceeds bound')
+    year, volume, issue = (str(catalog.get(key) or '') for key in ('year', 'volume', 'issue'))
+    if not all(re.fullmatch(r'\d{1,4}', value) for value in (year, volume, issue)):
+        raise SourceReadError('publisher issue identifiers unavailable')
+    publication = _irla_issue_date(catalog.get('publishDate'))
+    if publication.year != int(year) or publication > now:
+        raise SourceReadError('publisher issue publication date inconsistent')
+    entries, seen = [], set()
+    for item in records:
+        journal = item.get('journal') if isinstance(item, dict) else None
+        if not isinstance(journal, dict) or '1007-2276' not in {journal.get('issnPpub'), journal.get('issnEpub')}:
+            raise SourceReadError('publisher returned a different journal ISSN')
+        if any(str(item.get(key) or '') != value for key, value in [('year', year), ('volume', volume), ('issue', issue)]):
+            raise SourceReadError('publisher article and issue identifiers differ')
+        doi = str(item.get('doi') or '').strip()
+        title = str(item.get('titleCn') or item.get('titleEn') or '').strip()
+        if not title or not re.fullmatch(r'10\.3788/IRLA[A-Z0-9._-]+', doi, re.I):
+            raise SourceReadError('publisher article title or DOI unavailable')
+        authors = [{'name': str(author.get('authorNameCn') or author.get('authorNameEn') or '').strip()}
+                   for author in item.get('authors', [])]
+        link = f'https://www.spacejournal.cn/hwyjggc/article/doi/{doi}'
+        entry = _entry(title, link, publication, precision='issue', metadata_source='publisher-current-issue',
+                       doi=doi, authors=authors, summary=item.get('abstractinfoCn') or item.get('abstractinfoEn') or '',
+                       volume=volume, issue=issue, pages=str(item.get('page') or ''))
+        if entry and doi.lower() not in seen:
+            entries.append(entry)
+            seen.add(doi.lower())
+    total = pager.get('totalrecord')
+    truncated = len(records) >= MAX_IRLA_ITEMS or (isinstance(total, int) and total > len(records))
+    return _feed(entries, 'publisher-current-issue', year=year, volume=volume, issue=issue,
+                 issuePublishedAt=publication.isoformat(), returned=len(records), limit=MAX_IRLA_ITEMS,
+                 truncated=truncated, partial=truncated, scope='current issue; no early-access or archive pagination',
+                 datePolicy='publisher catalogue publication date; issue-level precision, never fetch or article-modification time')
+
+
+def _irla_current(post, now):
+    # Exact public read query used by getIssueArticleList in the publisher's
+    # /style/js/init.js. No authentication, URL passthrough or write operation.
+    response = post(IRLA_CURRENT, data={'dataModel': 'article', 'current': '1', 'year': '', 'issue': '', 'max': str(MAX_IRLA_ITEMS)},
+                    headers={'User-Agent': USER_AGENT, 'Accept': 'application/json'},
+                    timeout=(5, 20), allow_redirects=False, stream=True)
+    return parse_irla_current(_json(_response_body(response)), now=now)
+
+
+def fetch_supported_feed(url, *, retention_days, get=None, post=None, now=None):
     """None means this source belongs to the unchanged legacy feed loader."""
     get, now = get or requests.get, now or datetime.now(timezone.utc)
     if match := ORCID_URL.fullmatch(url):
         return parse_orcid_works(_json(_body(url, get=get, accept='application/json')), match[1], now=now)
     if url == IRLA_FEED:
-        parsed = _rss(_body(url, get=get, accept='application/rss+xml, application/xml'))
-        # This publisher currently emits empty article dates. Its channel-level
-        # update time is the fetch time, not the articles' publication time.
-        missing = sum(not (entry.get('published_parsed') or entry.get('updated_parsed')) for entry in parsed.entries)
-        parsed.entries = [entry for entry in parsed.entries if entry.get('published_parsed') or entry.get('updated_parsed')]
-        parsed['source_audit'] = {'adapter': 'publisher-rss', 'missingDates': missing, 'partial': missing > 0}
+        try:
+            parsed = _rss(_body(url, get=get, accept='application/rss+xml, application/xml'))
+            missing = sum(not (entry.get('published_parsed') or entry.get('updated_parsed')) for entry in parsed.entries)
+            if not missing:
+                parsed['source_audit'] = {'adapter': 'publisher-rss'}
+                return parsed
+            primary_error = f'{missing} RSS articles missing publication date'
+        except (requests.RequestException, SourceReadError) as error:
+            primary_error = str(error)[:120]
+        parsed = _irla_current(post or requests.post, now)
+        parsed.source_audit['primaryError'] = primary_error
         return parsed
     if url == ACTA_FEED:
         parsed = _rss(_body(url, get=get, accept='application/rss+xml, application/xml'))

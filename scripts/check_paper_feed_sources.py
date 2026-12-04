@@ -1,4 +1,7 @@
-"""Read-only recovery audit: no .env, D1/KV clients, main(), or delivery imports."""
+"""Public source reads only: no .env, D1/KV clients or delivery imports.
+
+IRLA may use its fixed anonymous POST current-issue read query.
+"""
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -36,7 +39,7 @@ def main():
         except Exception as error:
             results.append({'feed': item['title'], 'status': 'error', 'error': type(error).__name__ + ': ' + str(error)[:140]})
     print(json.dumps({'observedAt': now.isoformat(), 'readOnly': True, 'sources': results}, ensure_ascii=False, indent=2))
-    if len(results) != len(TARGETS) or any(item['status'] == 'error' for item in results if item['feed'] not in {'物理学报', '红外与激光工程'}):
+    if len(results) != len(TARGETS) or any(item['status'] == 'error' for item in results if item['feed'] != '物理学报'):
         return 1
     return 0
 

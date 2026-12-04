@@ -317,7 +317,8 @@ def evaluate_ingest_health(before_markers, after_markers, total_new, fetch_faile
 
 def extract_entry_datetime(entry):
     if hasattr(entry, 'published_parsed') and entry.published_parsed:
-        return datetime(*entry.published_parsed[:6]), 'published'
+        source = 'publisher_issue' if getattr(entry, 'metadata_source', '') == 'publisher-current-issue' else 'published'
+        return datetime(*entry.published_parsed[:6]), source
     if hasattr(entry, 'updated_parsed') and entry.updated_parsed:
         return datetime(*entry.updated_parsed[:6]), 'updated'
     return datetime.now(), 'fallback_now'
@@ -1076,7 +1077,7 @@ def build_entry_content(entry, link=''):
     authors = extract_entry_authors(entry)
     volume_issue = extract_volume_issue(link)
     structured_source = getattr(entry, 'metadata_source', '')
-    structured = structured_source in {'orcid', 'crossref-journal'}
+    structured = structured_source in {'orcid', 'crossref-journal', 'publisher-current-issue'}
     metadata_source = merge_metadata_sources('feed', structured_source if structured else '')
     if structured:
         volume_issue = {'volume': entry.get('volume', ''), 'issue': entry.get('issue', '')}
@@ -1909,7 +1910,7 @@ def main():
         'insertedTotal': total_new,
         'skippedOldTotal': total_skipped_old,
         'fetchFailedTotal': fetch_failed_total,
-        'fallbackTotal': sum(item.get('source', {}).get('adapter') == 'crossref-journal-fallback' for item in per_feed_stats),
+        'fallbackTotal': sum(item.get('source', {}).get('adapter') in {'crossref-journal-fallback', 'publisher-current-issue'} for item in per_feed_stats),
         'partialSourceTotal': partial_sources,
         'sourceIssues': [{'feed': item['feed'], 'error': item.get('source_error', ''), 'source': item.get('source', {})}
                          for item in per_feed_stats if item.get('fetch_failed') or item.get('source', {}).get('partial')],

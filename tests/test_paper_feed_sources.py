@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from core.paper_feed_sources import (ACTA_FEED, IRLA_FEED, MAX_BODY_BYTES,
-    SourceReadError, fetch_supported_feed, parse_orcid_works, parse_crossref_journal)
+from core.paper_feed_sources import (ACTA_FEED, IRLA_FEED, IRLA_CURRENT, MAX_BODY_BYTES,
+    SourceReadError, fetch_supported_feed, parse_orcid_works, parse_crossref_journal, parse_irla_current)
 
 NOW = datetime(2026, 12, 3, 8, tzinfo=timezone.utc)
 OID = '0000-0002-8995-8463'
@@ -48,6 +48,16 @@ def journal_item(parts=None):
 
 def crossref(*items, total=None):
     return {'status': 'ok', 'message': {'items': list(items), 'total-results': len(items) if total is None else total}}
+
+
+def irla_issue(date='Oct 22, 2026 1:08:25 PM'):
+    return {'result': 'success', 'data': {
+        'catalog': {'year': '2026', 'volume': '55', 'issue': '10', 'publishDate': date},
+        'pagerFilter': {'totalrecord': 0, 'records': [
+            {'journal': {'issnPpub': '1007-2276'}, 'year': '2026', 'volume': '55', 'issue': '10',
+             'titleCn': 'An optical experiment', 'doi': '10.3788/IRLA20260357',
+             'authors': [{'authorNameCn': 'Researcher'}], 'abstractinfoCn': '<p>Abstract</p>',
+             'releaseProgress': {'lastReleaseTime': '2026-12-03 08:00'}}]}}}
 
 
 class FeedSourcesTest(unittest.TestCase):
@@ -134,10 +144,57 @@ class FeedSourcesTest(unittest.TestCase):
 
     def test_irla_channel_refresh_time_does_not_make_old_undated_articles_new(self):
         body = b'<rss version="2.0"><channel><title>IRLA</title><lastBuildDate>Thu, 03 Dec 2026 08:00:00 GMT</lastBuildDate><item><title>Undated</title><link>https://example.org/old</link></item></channel></rss>'
-        parsed = fetch_supported_feed(IRLA_FEED, get=lambda *args, **kwargs: Response(body), retention_days=7, now=NOW)
-        self.assertEqual(parsed.entries, [])
-        self.assertEqual(parsed.source_audit['missingDates'], 1)
-        self.assertTrue(parsed.source_audit['partial'])
+        parsed = fetch_supported_feed(IRLA_FEED, get=lambda *args, **kwargs: Response(body),
+                                      post=lambda *args, **kwargs: Response(irla_issue()), retention_days=7, now=NOW)
+        self.assertEqual(tuple(parsed.entries[0].published_parsed[:6]), (2026, 10, 22, 5, 8, 25))
+        self.assertEqual(parsed.entries[0].date_precision, 'issue')
+        self.assertEqual(parsed.source_audit['adapter'], 'publisher-current-issue')
+
+    def test_irla_rss_is_preferred_when_article_dates_are_available(self):
+        def reject_post(*args, **kwargs):
+            self.fail('dated official RSS must not add another source request')
+        parsed = fetch_supported_feed(IRLA_FEED, get=lambda *args, **kwargs: Response(RSS),
+                                      post=reject_post, retention_days=7, now=NOW)
+        self.assertEqual(parsed.source_audit['adapter'], 'publisher-rss')
+
+    def test_irla_420_uses_only_the_publishers_fixed_read_query(self):
+        calls = []
+        def post(url, **kwargs):
+            calls.append((url, kwargs))
+            return Response(irla_issue())
+        parsed = fetch_supported_feed(IRLA_FEED, get=lambda *args, **kwargs: Response(status=420),
+                                      post=post, retention_days=7, now=NOW)
+        self.assertEqual(calls[0][0], IRLA_CURRENT)
+        self.assertEqual(calls[0][1]['data'], {'dataModel': 'article', 'current': '1', 'year': '', 'issue': '', 'max': '60'})
+        self.assertFalse(calls[0][1]['allow_redirects'])
+        self.assertNotIn('Authorization', calls[0][1]['headers'])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(parsed.source_audit['primaryError'], 'HTTP 420')
+
+    def test_irla_foreign_journal_or_issue_is_rejected(self):
+        for key, value in [('journal', {'issnPpub': '1000-3290'}), ('issue', '11')]:
+            data = irla_issue()
+            data['data']['pagerFilter']['records'][0][key] = value
+            with self.assertRaises(SourceReadError):
+                parse_irla_current(data, now=NOW)
+
+    def test_irla_missing_date_never_falls_back_to_release_or_fetch_time(self):
+        for stamp in ['', 'not a date', 'Jan 01, 2027 1:00:00 PM']:
+            with self.assertRaises(SourceReadError):
+                parse_irla_current(irla_issue(stamp), now=NOW)
+
+    def test_irla_does_not_treat_failed_api_as_successful_empty_issue(self):
+        for result in ({'result': 'failure', 'data': {}}, {'result': 'success', 'data': {}}):
+            with self.assertRaises(SourceReadError):
+                parse_irla_current(result, now=NOW)
+
+    def test_irla_item_bound_and_truncation_are_explicit(self):
+        data = irla_issue()
+        data['data']['pagerFilter']['totalrecord'] = 100
+        self.assertTrue(parse_irla_current(data, now=NOW).source_audit['truncated'])
+        data['data']['pagerFilter']['records'] *= 61
+        with self.assertRaises(SourceReadError):
+            parse_irla_current(data, now=NOW)
 
     def test_acta_errors_remain_errors_without_silently_using_year_only_records(self):
         with self.assertRaises(SourceReadError):

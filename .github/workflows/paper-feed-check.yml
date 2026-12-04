@@ -31,5 +31,5 @@ jobs:
         run: pip install requests==2.32.5 feedparser==6.0.12
       - name: Offline source integrity tests
         run: python -m unittest discover -s tests -p test_paper_feed_sources.py -v
-      - name: Public source GET checks (no database or delivery imports)
+      - name: Public source read checks (no database or delivery imports)
         run: python scripts/check_paper_feed_sources.py
