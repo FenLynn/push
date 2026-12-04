@@ -9,11 +9,15 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from core.runtime_env import load_runtime_env
+if __name__ == '__main__':
+    load_runtime_env()
 
 from channels.pushplus import PushPlusChannel
 from core import ContentType, Message
 from core.d1_client import D1Client
 from core.engine import Engine
+from core.notification_delivery import deliver_events, recipient_scope, now_bjt
 from sources.etf import ETFSource
 from sources.stock import StockSource
 from sources.night import NightSource
@@ -87,9 +91,11 @@ class DailyLedger:
         rows = data[0].get('results') or [] if data and isinstance(data[0], dict) else []
         try:
             value = json.loads(rows[0].get('value') or '{}') if rows else {}
-            return value if isinstance(value, dict) else {}
+            if not isinstance(value, dict):
+                raise RuntimeError('Invalid market ledger shape')
+            return value
         except (TypeError, ValueError):
-            return {}
+            raise RuntimeError('Invalid market ledger; refusing stateless alert')
 
     def save(self, value):
         # A single row is retained; old daily event keys are pruned after 14 days.
@@ -133,25 +139,21 @@ def main(argv=None):
         ledger = ledger_store.load()
     except Exception as exc:
         print(f'[MarketAlert] Snapshot refreshed; alert suppressed safely: {exc}')
-        return 0
-    selected = filter_daily_alerts(alerts, ledger)
+        return 1
+    day = now_bjt().date().isoformat()
+    selected = filter_daily_alerts(alerts, ledger, day=day)
     if not selected:
         print('[MarketAlert] No new threshold event.')
         return 0
 
-    lines = [f"• {item['kind']} {item['name']}：{item['change']:+.2f}%" for item in selected]
-    message = Message(
-        title=f"市场异动 · {args.module.upper()}",
-        content='本次只推送达到阈值且今日尚未提醒的事件：\n\n' + '\n'.join(lines),
-        type=ContentType.TEXT,
-        tags=['market', 'threshold'],
-    )
-    day = datetime.now(BEIJING).strftime('%Y-%m-%d')
-    for item in selected:
-        ledger[item['eventKey']] = day
-    ledger_store.save(ledger)
-    if not PushPlusChannel(topic='stock').send(message):
-        raise RuntimeError('PushPlus rejected market alert; reservation retained to prevent duplicates')
+    def make_message(events):
+        lines = [f"• {item['kind']} {item['name']}：{item['change']:+.2f}%" for item in events]
+        return Message(title=f"市场异动 · {args.module.upper()}",
+            content='本次只推送达到阈值且今日尚未提醒的事件：\n\n' + '\n'.join(lines),
+            type=ContentType.TEXT, tags=['market', 'threshold'])
+    channel = PushPlusChannel(topic='stock')
+    events = [{**item, 'key': item['eventKey']} for item in selected]
+    deliver_events(channel, events, make_message, scope=recipient_scope(channel, 'market'), delivery_day=day)
     return 0
 
 

@@ -12,6 +12,9 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 sys.path.insert(0, os.getcwd())
+from core.runtime_env import load_runtime_env
+if __name__ == '__main__':
+    load_runtime_env()
 
 from core import ContentType, Message
 from core.dashboard_snapshot import DashboardSnapshotExporter
@@ -181,9 +184,11 @@ class WatchdogStateStore:
             return {}
         try:
             value = json.loads(rows[0].get('value') or '{}')
-            return value if isinstance(value, dict) else {}
+            if not isinstance(value, dict) or (value and not isinstance(value.get('issues'), dict)):
+                raise RuntimeError('Invalid watchdog ledger shape')
+            return value
         except (TypeError, ValueError):
-            return {}
+            raise RuntimeError('Invalid watchdog ledger; refusing stateless alert')
 
     def save(self, state):
         result = self.client.query(
@@ -194,18 +199,23 @@ class WatchdogStateStore:
             raise RuntimeError(result.get('error') or 'watchdog state write failed')
 
 
-def send_critical_alert(due):
+def send_critical_alert(due, state):
     from channels.pushplus import PushPlusChannel
+    from core.notification_delivery import deliver_events, recipient_scope
+    import hashlib
 
-    content = '\n'.join(f'• {message}' for _, message in due)
-    message = Message(
-        title='🛡️ 持续 48 小时的系统故障',
-        content=f'以下故障已持续至少 {PERSIST_HOURS} 小时，短期波动已自动忽略：\n\n{content}',
-        type=ContentType.TEXT,
-        tags=['watchdog', 'persistent-alert'],
-    )
-    if not PushPlusChannel(topic='me').send(message):
-        raise RuntimeError('PushPlus rejected watchdog alert')
+    events = []
+    for issue_id, text in due:
+        first_seen = state['issues'][issue_id]['firstSeen']
+        key = hashlib.sha256(f'{issue_id}|{first_seen}'.encode()).hexdigest()
+        events.append({'key': key, 'message': text})
+    def make_message(selected):
+        content = '\n'.join(f"• {event['message']}" for event in selected)
+        return Message(title='🛡️ 持续 48 小时的系统故障',
+            content=f'以下故障已持续至少 {PERSIST_HOURS} 小时，短期波动已自动忽略：\n\n{content}',
+            type=ContentType.TEXT, tags=['watchdog', 'persistent-alert'])
+    channel = PushPlusChannel(topic='me')
+    deliver_events(channel, events, make_message, scope=recipient_scope(channel, 'watchdog'))
 
 
 def run_watchdog():
@@ -227,10 +237,10 @@ def run_watchdog():
         store.save(state)
     except Exception as exc:
         logger.error('Watchdog state unavailable; suppressing alert to avoid noisy stateless retries: %s', exc)
-        return
+        return 1
 
     if due:
-        send_critical_alert(due)
+        send_critical_alert(due, state)
         notified_at = now.isoformat().replace('+00:00', 'Z')
         for issue_id, _ in due:
             if issue_id in state['issues']:
@@ -239,8 +249,9 @@ def run_watchdog():
         logger.warning('Watchdog notified %s persistent issue(s).', len(due))
     else:
         logger.info('Watchdog checked %s active issue(s); none has crossed %sh.', len(issues), PERSIST_HOURS)
+    return 0
 
 
 if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO)
-    run_watchdog()
+    raise SystemExit(run_watchdog())

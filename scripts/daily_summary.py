@@ -10,9 +10,12 @@ Daily Summary Report Script
 """
 import sys
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timezone, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from core.runtime_env import load_runtime_env
+if __name__ == '__main__':
+    load_runtime_env()
 
 from core.task_scheduler import get_scheduler
 from core.trading_calendar import get_trading_status
@@ -159,7 +162,7 @@ def generate_summary_html(summary: dict) -> str:
         </table>
         
         <p style="text-align:center; color:#999; font-size:12px; margin-top:20px;">
-            Push Project Daily Summary | Generated at """ + datetime.now().strftime('%H:%M:%S') + """
+            Push Project Daily Summary | Generated at """ + datetime.now(timezone(timedelta(hours=8))).strftime('%H:%M:%S') + """
         </p>
     </body>
     </html>
@@ -170,7 +173,7 @@ def generate_summary_html(summary: dict) -> str:
 def main():
     print("=" * 60)
     print("Daily Summary Report")
-    print(f"Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print(f"Time: {datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')}")
     print("=" * 60)
     
     # 获取调度器
@@ -205,6 +208,7 @@ def main():
     title = f"{status_emoji} 每日摘要 {summary['date']} | {summary['success_count']}成功 {summary['failed_count']}失败"
     
     # 推送
+    sent = False
     try:
         channel = PushPlusChannel()
         message = Message(
@@ -214,7 +218,12 @@ def main():
             tags=['daily', 'summary', 'monitor']
         )
         
-        if channel.send(message):
+        from core.engine import Engine
+        engine = Engine()
+        engine.register_channel('pushplus', channel)
+        message.metadata['notification_key'] = f"summary:{summary['date']}"
+        sent = engine.run_with_message(message, 'daily-summary')
+        if sent:
             print("\n✅ 摘要已推送")
         else:
             print("\n❌ 推送失败")
@@ -229,6 +238,7 @@ def main():
     with open(output_path, 'w', encoding='utf-8') as f:
         f.write(html_content)
     print(f"📄 摘要已保存: {output_path}")
+    return 0 if sent else 1
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

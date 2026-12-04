@@ -128,39 +128,8 @@ class Engine:
                 return source.deliver_messages(self, source_name, results, channel_names) == len(results)
 
             total_success = 0
-            
-            for idx, message in enumerate(results):
-                # 自动保存 (Handle pagination suffixes if needed)
-                suffix = f"_{idx+1}" if len(results) > 1 else ""
-                self.save_output(source_name, message, suffix=suffix)
-                
-                # 分割内容 (HTML typically won't split well here if generic splitter is used, but we rely on source-level pagination now)
-                messages = [message] if message.metadata.get('disable_split') else self.splitter.split(message)
-                
-                # 确定目标通道
-                targets = channel_names or list(self.channels.keys())
-                if not targets:
-                    self.logger.warning("No channels available")
-                    continue
-                
-                # 推送
-                success_count = 0
-                for channel_name in targets:
-                    if channel_name not in self.channels:
-                        self.logger.warning(f"Channel '{channel_name}' not found")
-                        continue
-                    
-                    channel = self.channels[channel_name]
-                    
-                    for msg in messages:
-                        if channel.send(msg):
-                            success_count += 1
-                            self.logger.info(f"Sent message to '{channel_name}'")
-                        else:
-                            self.logger.error(f"Failed to send to '{channel_name}'")
-                        time.sleep(2)
-                
-                if success_count > 0:
+            for message in results:
+                if self.run_with_message(message, source_name, channel_names):
                     total_success += 1
 
             if total_success == len(results) and hasattr(source, 'after_send_success'):
@@ -169,7 +138,7 @@ class Engine:
                 except Exception as hook_error:
                     self.logger.warning(f"after_send_success hook failed for '{source_name}': {hook_error}")
                     
-            return total_success > 0
+            return total_success == len(results)
             
         except Exception as e:
             self.logger.error(f"Source failed: {str(e)}", exc_info=True)
@@ -201,7 +170,7 @@ class Engine:
             channel = self.channels[channel_name]
             
             for msg in messages:
-                if channel.send(msg):
+                if self._send_channel(channel, msg, source_name):
                     success_count += 1
                     self.logger.info(f"Sent message to '{channel_name}'")
                 else:
@@ -209,4 +178,25 @@ class Engine:
                 time.sleep(2)  # 避免频繁请求
         
         self.logger.info(f"Sent {success_count}/{len(messages)} messages")
-        return success_count > 0
+        return success_count == len(messages) * len(targets)
+
+
+    def _send_channel(self, channel, message, source_name):
+        from channels.pushplus import PushPlusChannel
+        if (not isinstance(channel, PushPlusChannel) or message.metadata.get('paper_delivery')
+                or message.metadata.get('notification_delivery')):
+            return channel.send(message)
+        from dataclasses import replace
+        import hashlib
+        import json
+        from core.notification_delivery import deliver_event, recipient_scope
+        stable = message.metadata.get('notification_key')
+        identity = [source_name, stable, message.metadata.get('page', 1)] if stable else [
+            source_name, message.type.value, message.title, str(message.content)]
+        key = hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
+        copied = replace(message, metadata=dict(message.metadata))
+        try:
+            return deliver_event(channel, copied, key, scope=recipient_scope(channel, 'engine'))
+        except RuntimeError as exc:
+            self.logger.error('Delivery did not complete: %s', exc)
+            return False

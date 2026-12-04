@@ -14,6 +14,7 @@ import os
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from datetime import datetime, timedelta, timezone
 
 
 TABLE_NAME = "scheduled_job_claims"
@@ -94,7 +95,7 @@ def _meta(result: dict[str, Any]) -> dict[str, Any]:
     return data[0].get("meta", {}) if data and isinstance(data[0], dict) else {}
 
 
-def claim(job_name: str, schedule_slot: str, client: Any) -> tuple[bool, str]:
+def claim(job_name: str, schedule_slot: str, client: Any, run_id: str = '', today: str = '') -> tuple[bool, str]:
     if not schedule_slot:
         return True, "manual run"
     if not client.enabled:
@@ -113,6 +114,13 @@ def claim(job_name: str, schedule_slot: str, client: Any) -> tuple[bool, str]:
     if not create.get("success"):
         return False, f"cannot ensure claim table: {create.get('error', 'unknown error')}"
 
+    if run_id:
+        owners = client.query('''CREATE TABLE IF NOT EXISTS scheduled_job_owners (
+            job_key TEXT PRIMARY KEY, run_id TEXT NOT NULL, day TEXT NOT NULL)''')
+        if not owners.get('success'):
+            return False, 'cannot read scheduled slot ownership'
+        today = today or datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+
     job_key = f"{job_name}|{schedule_slot}"
     result = client.query(
         f"INSERT OR IGNORE INTO {TABLE_NAME} (job_key, job_name, schedule_slot) VALUES (?, ?, ?)",
@@ -121,7 +129,21 @@ def claim(job_name: str, schedule_slot: str, client: Any) -> tuple[bool, str]:
     if not result.get("success"):
         return False, f"cannot claim slot: {result.get('error', 'unknown error')}"
 
-    return int(_meta(result).get("changes", 0) or 0) == 1, "already claimed"
+    inserted = int(_meta(result).get('changes', 0) or 0) == 1
+    if inserted and run_id:
+        owner = client.query('INSERT INTO scheduled_job_owners (job_key,run_id,day) VALUES (?,?,?)',
+                             [job_key, run_id, today])
+        if not owner.get('success'):
+            return False, 'slot owner write was not confirmed'
+    if not inserted and run_id:
+        owner = client.query('SELECT run_id,day FROM scheduled_job_owners WHERE job_key=?', [job_key])
+        if not owner.get('success'):
+            return False, 'slot owner read was not confirmed'
+        data = owner.get('data') or []
+        records = data[0].get('results', []) if data else []
+        if records and records[0]['run_id'] == run_id and records[0]['day'] == today:
+            return True, 'same-run same-day retry'
+    return inserted, "already claimed"
 
 
 def main() -> int:
@@ -131,7 +153,7 @@ def main() -> int:
     args = parser.parse_args()
 
     load_d1_env_file()
-    claimed, reason = claim(args.job.strip(), args.slot.strip(), D1RestClient())
+    claimed, reason = claim(args.job.strip(), args.slot.strip(), D1RestClient(), os.getenv('GITHUB_RUN_ID', ''))
     _write_output("claimed", "true" if claimed else "false")
     print(f"scheduled job claim: claimed={claimed}; {reason}")
     # This is an intentional skip condition, not a workflow failure.

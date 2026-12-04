@@ -8,6 +8,7 @@ Daily Task Scheduler & Execution Tracker
 3. 提供每日摘要
 """
 import json
+from core.notification_delivery import now_bjt
 import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -74,7 +75,7 @@ MODULE_SCHEDULE = {
     'night': {
         'desc': '美股夜盘',
         'time': '07:00',  # 次日早晨推送前夜数据
-        'condition': lambda: is_us_trading_day(date.today() - timedelta(days=1)),  # 前一日美股交易
+        'condition': lambda: is_us_trading_day(now_bjt().date() - timedelta(days=1)),  # 前一日美股交易
         'group': 'us'
     },
     'game': {
@@ -128,7 +129,7 @@ MODULE_SCHEDULE = {
     'report_weekly': {
         'desc': '周报总结',
         'time': '22:00',
-        'condition': lambda: datetime.now().weekday() == 6, # Sunday
+        'condition': lambda: now_bjt().weekday() == 6, # Sunday
         'group': 'weekly'
     },
 }
@@ -176,7 +177,7 @@ class TaskScheduler:
         Returns:
             dict: {模块名: {should_run, desc, time, condition_met}}
         """
-        target_date = target_date or date.today()
+        target_date = target_date or now_bjt().date()
         date_str = target_date.isoformat()
         
         plan = {}
@@ -203,9 +204,11 @@ class TaskScheduler:
     def _record_plan(self, date_str: str, module: str, scheduled_time: str, should_run: bool):
         """记录计划到数据库"""
         sql = """
-        INSERT OR REPLACE INTO task_log 
+        INSERT INTO task_log
         (date, module, scheduled_time, should_run, status)
         VALUES (?, ?, ?, ?, 'pending')
+        ON CONFLICT(date,module) DO UPDATE SET
+            scheduled_time=excluded.scheduled_time, should_run=excluded.should_run
         """
         with core_db.get_connection() as conn:
             conn.execute(sql, (date_str, module, scheduled_time, int(should_run)))
@@ -213,43 +216,43 @@ class TaskScheduler:
     
     def record_start(self, module: str, target_date: date = None):
         """记录任务开始"""
-        target_date = target_date or date.today()
+        target_date = target_date or now_bjt().date()
         sql = """
         UPDATE task_log 
         SET status = 'running', start_time = ?
         WHERE date = ? AND module = ?
         """
         with core_db.get_connection() as conn:
-            conn.execute(sql, (datetime.now().isoformat(), target_date.isoformat(), module))
+            conn.execute(sql, (now_bjt().isoformat(), target_date.isoformat(), module))
             conn.commit()
     
     def record_success(self, module: str, target_date: date = None):
         """记录任务成功"""
-        target_date = target_date or date.today()
+        target_date = target_date or now_bjt().date()
         sql = """
         UPDATE task_log 
         SET status = 'success', end_time = ?
         WHERE date = ? AND module = ?
         """
         with core_db.get_connection() as conn:
-            conn.execute(sql, (datetime.now().isoformat(), target_date.isoformat(), module))
+            conn.execute(sql, (now_bjt().isoformat(), target_date.isoformat(), module))
             conn.commit()
     
     def record_failure(self, module: str, error: str = None, target_date: date = None):
         """记录任务失败"""
-        target_date = target_date or date.today()
+        target_date = target_date or now_bjt().date()
         sql = """
         UPDATE task_log 
         SET status = 'failed', end_time = ?, error_message = ?
         WHERE date = ? AND module = ?
         """
         with core_db.get_connection() as conn:
-            conn.execute(sql, (datetime.now().isoformat(), error, target_date.isoformat(), module))
+            conn.execute(sql, (now_bjt().isoformat(), error, target_date.isoformat(), module))
             conn.commit()
     
     def record_skip(self, module: str, reason: str = None, target_date: date = None):
         """记录任务跳过"""
-        target_date = target_date or date.today()
+        target_date = target_date or now_bjt().date()
         sql = """
         UPDATE task_log 
         SET status = 'skipped', error_message = ?
@@ -261,7 +264,7 @@ class TaskScheduler:
     
     def get_day_status(self, target_date: date = None) -> List[Dict]:
         """获取一天的任务状态"""
-        target_date = target_date or date.today()
+        target_date = target_date or now_bjt().date()
         sql = "SELECT * FROM task_log WHERE date = ? ORDER BY scheduled_time"
         
         with core_db.get_connection() as conn:
@@ -289,7 +292,7 @@ class TaskScheduler:
                 'pending_modules': ['estate'],
             }
         """
-        target_date = target_date or date.today()
+        target_date = target_date or now_bjt().date()
         tasks = self.get_day_status(target_date)
         
         # 统计

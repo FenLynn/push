@@ -8,6 +8,10 @@ on:
         required: false
         default: "true"
 
+concurrency:
+  group: game-snapshot-and-notify
+  cancel-in-progress: false
+
 jobs:
   run:
     runs-on: ubuntu-latest

@@ -10,6 +10,10 @@ permissions:
   actions: read
   contents: read
 
+concurrency:
+  group: watchdog-sentinel
+  cancel-in-progress: false
+
 jobs:
   watchdog:
     runs-on: ubuntu-latest

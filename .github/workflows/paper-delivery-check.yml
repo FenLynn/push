@@ -1,4 +1,4 @@
-name: Paper delivery regression checks
+name: Notification delivery regression checks
 
 on:
   workflow_dispatch:
@@ -6,19 +6,35 @@ on:
     paths:
       - 'sources/paper/**'
       - 'core/paper_delivery.py'
+      - 'core/notification_delivery.py'
+      - 'core/runtime_env.py'
+      - 'core/task_scheduler.py'
+      - 'core/watchdog.py'
       - 'core/engine.py'
       - 'channels/pushplus.py'
       - 'main.py'
       - 'scripts/fetch_to_d1.py'
       - 'scripts/backfill_paper_delivery.py'
+      - 'scripts/notify_game.py'
+      - 'scripts/refresh_market.py'
+      - 'scripts/daily_summary.py'
+      - 'scripts/claim_scheduled_job.py'
+      - 'tests/test_notification_delivery.py'
+      - 'tests/test_claim_scheduled_job.py'
       - 'tests/test_paper*'
       - '.github/workflows/paper*.yml'
   pull_request:
     paths:
       - 'sources/paper/**'
       - 'core/paper_delivery.py'
+      - 'core/notification_delivery.py'
+      - 'core/runtime_env.py'
+      - 'core/task_scheduler.py'
+      - 'core/watchdog.py'
       - 'channels/pushplus.py'
       - 'tests/test_paper*'
+      - 'tests/test_notification_delivery.py'
+      - 'tests/test_claim_scheduled_job.py'
       - '.github/workflows/paper*.yml'
 
 permissions:
@@ -36,4 +52,4 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt pytest
       - name: Offline delivery and source regressions (no production secrets)
-        run: python -m pytest tests/test_paper_delivery.py tests/test_paper_dedup.py tests/test_paper_feed_sources.py tests/test_paper_feed_integration.py tests/test_main_delivery_status.py -q
+        run: python -m pytest tests/test_notification_delivery.py tests/test_market_alerts.py tests/test_watchdog.py tests/test_game_live.py tests/test_game_health.py tests/test_claim_scheduled_job.py tests/test_paper_delivery.py tests/test_paper_dedup.py tests/test_paper_feed_sources.py tests/test_paper_feed_integration.py tests/test_main_delivery_status.py -q

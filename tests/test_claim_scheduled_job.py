@@ -68,3 +68,27 @@ def test_rest_client_is_disabled_without_all_credentials(monkeypatch):
     for name in ('CLOUDFLARE_D1_ACCOUNT_ID', 'CLOUDFLARE_D1_DATABASE_ID', 'CLOUDFLARE_D1_API_TOKEN'):
         monkeypatch.delenv(name, raising=False)
     assert D1RestClient().enabled is False
+
+
+def test_same_run_can_resume_same_day_but_other_runs_and_next_day_are_blocked():
+    import sqlite3
+
+    class Database:
+        enabled = True
+        def __init__(self):
+            self.db = sqlite3.connect(':memory:')
+            self.db.row_factory = sqlite3.Row
+        def query(self, sql, params=None):
+            before = self.db.total_changes
+            cursor = self.db.execute(sql, params or [])
+            results = [dict(row) for row in cursor.fetchall()]
+            self.db.commit()
+            return {'success': True, 'data': [{'results': results,
+                'meta': {'changes': self.db.total_changes - before}}]}
+
+    client = Database()
+    args = ('paper', '2026-12-05T11:30:00Z', client)
+    assert claim(*args, run_id='first-run', today='2026-12-05')[0]
+    assert claim(*args, run_id='first-run', today='2026-12-05')[0]
+    assert not claim(*args, run_id='other-run', today='2026-12-05')[0]
+    assert not claim(*args, run_id='first-run', today='2026-12-06')[0]
