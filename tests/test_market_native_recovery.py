@@ -7,12 +7,31 @@ import unittest
 import json
 from urllib.parse import urlparse, parse_qs
 from core.market_native_recovery import (jsonp_rows, parse_daily, parse_margin, parse_monthly_valuation,
-                                        parse_yahoo, MarketNativeClient, SCHEMA, same_day_equity_yield_spread)
+                                        parse_yahoo, MarketNativeClient, SCHEMA, same_day_equity_yield_spread,
+                                        INDEX_VALUATIONS)
+from unittest.mock import patch
 from core.macro_core_kv import MacroKVArchive, MemoryKV
 from scripts.collect_market_native import ingest_native
 
 
 class NativeRecoveryTests(unittest.TestCase):
+    def test_index_valuation_retains_index_identity_and_monthly_dates(self):
+        client = MarketNativeClient()
+        for symbol, (code, label) in INDEX_VALUATIONS.items():
+            with patch.object(client, 'legu', return_value=({'data': [
+                {'date': '2020-07-31', 'addTtmPe': 20, 'middleTtmPe': 25},
+                {'date': '2020-08-31', 'addTtmPe': 21, 'middleTtmPe': 26},
+            ]}, 'https://legulegu.com/api/stockdata/index-basic-pe')) as source, patch('time.sleep'):
+                releases = list(client.collect('valuation_' + symbol))
+            source.assert_called_once_with('sz50-ttm-lyr', 'stockdata/index-basic-pe', {'indexCode': code})
+            self.assertEqual(len(releases), 1)
+            release = releases[0]
+            self.assertEqual(release['group'], 'marketreview')
+            self.assertIn(code, release['url'])
+            self.assertEqual({r['metric'] for r in release['records']}, {symbol + '_weighted_pe', symbol + '_median_pe'})
+            self.assertEqual({r['date'] for r in release['records']}, {'2020-07-31', '2020-08-31'})
+            self.assertTrue(all(r['frequency'] == 'monthly' and label in r['label'] for r in release['records']))
+
     def test_jsonp_is_only_parsed_never_executed_and_conflicts_are_rejected(self):
         data = jsonp_rows('/* script must not execute */ var x=([{"d":"2021-01-08","c":"26805"}]);')
         records = parse_daily(data, 'd', 'c', 'futures_price', 'TEST ONLY', '元/公斤', 1000)

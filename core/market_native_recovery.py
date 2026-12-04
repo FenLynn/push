@@ -15,7 +15,15 @@ from core.long_market_history import LongMarketHistoryClient, EM, day
 from core.macro_core_sources import row
 from core.market_observation_sources import number, release
 
-SOURCES = ['commodityindex', 'energyindex', 'commodity', 'sox', 'pigtapes', 'margin', 'marketpe', 'marketreview']
+INDEX_VALUATIONS = {
+    'sh000016': ('000016.SH', '上证50'),
+    'sz399006': ('399006.SZ', '创业板指'),
+    'sh000688': ('000688.SH', '科创50'),
+    'sh000905': ('000905.SH', '中证500'),
+    'sh000852': ('000852.SH', '中证1000'),
+}
+SOURCES = ['commodityindex', 'energyindex', 'commodity', 'sox', 'pigtapes', 'margin', 'marketpe', 'marketreview',
+           *('valuation_' + symbol for symbol in INDEX_VALUATIONS)]
 PUBLIC = 'https://thisisatemplinkurlfortestverify.660415.xyz/api/finance/macro/series'
 SCHEMA = 'market-native-recovery-v1'
 
@@ -171,7 +179,19 @@ class MarketNativeClient(LongMarketHistoryClient):
         return payload, url
 
     def collect(self, source):
-        if source in ('commodityindex', 'energyindex'):
+        if source.startswith('valuation_'):
+            symbol = source.removeprefix('valuation_')
+            code, label = INDEX_VALUATIONS[symbol]
+            # Keep exact index identities and source observation dates. The
+            # public endpoint exposes monthly snapshots, not a daily history.
+            time.sleep(1)
+            data, url = self.legu('sz50-ttm-lyr', 'stockdata/index-basic-pe', {'indexCode': code})
+            yield self.source_release('marketreview', url + '?indexCode=' + code, data,
+                parse_monthly_valuation(data['data'], [
+                    ('addTtmPe', symbol + '_weighted_pe', label + '滚动整体PE（原始月度）'),
+                    ('middleTtmPe', symbol + '_median_pe', label + '滚动PE中位数（原始月度）'),
+                ]), '乐咕公开指数原始月度PE；保留原始日期，不扩展日频')
+        elif source in ('commodityindex', 'energyindex'):
             code = 'EMI00662535' if source == 'commodityindex' else 'EMI00662539'
             params = {'reportName': 'RPT_INDUSTRY_INDEX', 'columns': 'REPORT_DATE,INDICATOR_VALUE',
                       'filter': f'(INDICATOR_ID="{code}")', 'pageSize': 500, 'sortColumns': 'REPORT_DATE', 'sortTypes': 1}
