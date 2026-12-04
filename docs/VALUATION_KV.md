@@ -1,0 +1,61 @@
+# Native valuation archive (2026-12-05)
+
+Pure KV. No D1, CLI deployment, estimated days, monthly-to-daily expansion, or
+cross-provider series splicing. Rollback baseline: `13a9838`; the old macro
+archive is not deleted. Five duplicate legacy index collection jobs stop; their
+parsers and existing records remain available for rollback.
+
+## Verified coverage and definitions
+
+- Eastmoney `RPT_VALUEINDUSTRY_DET`: 308,128 rows across 128 historical industry
+  identities (127 active), generally 2017-01-03 to 2026-12-04. PE_TTM, PE_LAR,
+  PB_MRQ and PS_TTM stay separate. Choice industry classifications are not
+  relabelled as an SWS or CSI index. `016147` is animal husbandry including pigs,
+  not a pure pork index. The discontinued sports industry retains its last date.
+- CSI official `*indicator.xls`: PE1/PE2 and dividend yield1/2 retain the original
+  total-capital/calculation-capital definitions. The verified files contained
+  only 20 actual dates, 2026-11-09 to 2026-12-04, not a decade. Availability can
+  be restricted by the source (403); failures retain data and report status.
+  No challenge bypass or fabricated history is used.
+- Legu public index histories: original monthly snapshots, separately labelled.
+  The moving latest point is reconciled, not accumulated as fake monthly days.
+  The genuine latest-day observation is also kept in a separate daily archive
+  starting at collection time. It does not imply historical daily coverage.
+- Full core-index daily decade has not been obtained from an authorized free
+  stable source. Tushare/Lixinger require an account/entitlement not configured in
+  this project; no purchase or unofficial substitution is made.
+
+## Storage and update contract
+
+`dashboard:valuation:v1` is the manifest. Immutable parts under
+`valuation:history:v1:` are grouped by source and closed year, or source and
+current-year month. Each object is a deterministic gzip/base64 column block.
+Dates, nulls, negatives and original numeric precision are retained. Revisions
+store only genuinely changed values. No timestamp/URL is repeated per value.
+
+The full industry dry run used 21 parts and about 14.44 MB including metadata.
+Only the recent 14-day overlap is fetched in routine industry updates. Unchanged
+data creates no new part. Old months fold into annual parts after year rollover.
+Superseded parts get a seven-day reader grace, then only those exact keys are
+eligible for cleanup. A checksum and manifest revision guard publication;
+readers never fall back to SQL. An incomplete page set is not published as a
+complete year. A source failure leaves its previously verified observations.
+
+The existing serialized GitHub workflow is the only writer. Collector coverage
+reports are workflow artifacts, not checked-in datasets. Worker bulk reads
+validate checksums and inflate only the selected object. Browser raw curves
+preserve invalid/non-positive values; positive-sample percentiles exclude them,
+never mix cadence/providers, and state actual observed dates and sample count.
+
+## Checks
+
+`python -m unittest discover -s tests -p test_valuation_kv.py`
+
+`python scripts/collect_valuation.py --dry-run --report artifacts/valuation-coverage.json`
+
+Source endpoints:
+
+- https://datacenter-web.eastmoney.com/api/data/v1/get
+- https://data.eastmoney.com/gzfx/hylist.html
+- https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/indicator/000300indicator.xls
+- https://legulegu.com/stockdata/sz50-ttm-lyr

@@ -22,8 +22,9 @@ INDEX_VALUATIONS = {
     'sh000905': ('000905.SH', '中证500'),
     'sh000852': ('000852.SH', '中证1000'),
 }
-SOURCES = ['commodityindex', 'energyindex', 'commodity', 'sox', 'pigtapes', 'margin', 'marketpe', 'marketreview',
-           *('valuation_' + symbol for symbol in INDEX_VALUATIONS)]
+# Index PE snapshots now use the compact valuation archive. Keep the parser for
+# compatibility/tests, but do not duplicate those five histories on every run.
+SOURCES = ['commodityindex', 'energyindex', 'commodity', 'sox', 'pigtapes', 'margin', 'marketpe', 'marketreview']
 PUBLIC = 'https://thisisatemplinkurlfortestverify.660415.xyz/api/finance/macro/series'
 SCHEMA = 'market-native-recovery-v1'
 

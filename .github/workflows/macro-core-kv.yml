@@ -10,6 +10,10 @@ on:
       - core/pig_history_source.py
       - core/long_market_history.py
       - core/market_native_recovery.py
+      - core/valuation_kv.py
+      - core/valuation_sources.py
+      - scripts/collect_valuation.py
+      - tests/test_valuation_kv.py
       - scripts/collect_market_native.py
       - scripts/collect_macro_core.py
       - scripts/backfill_macro_history.py
@@ -66,6 +70,9 @@ jobs:
       - run: python -m unittest discover -s tests -p test_long_market_history.py
       - run: python -m unittest discover -s tests -p test_macro_remaining.py
       - run: python -m unittest discover -s tests -p test_market_native_recovery.py
+      - run: python -m unittest discover -s tests -p test_valuation_kv.py
+      - name: Compact native daily valuations and bounded recent increments (KV only)
+        run: python scripts/collect_valuation.py --report artifacts/valuation-coverage.json
       - uses: actions/cache/restore@v4
         id: history-cache
         with:
@@ -104,3 +111,4 @@ jobs:
           path: |
             artifacts/market-*.json
             artifacts/macro-*.json
+            artifacts/valuation-*.json
