@@ -47,6 +47,14 @@ validate checksums and inflate only the selected object. Browser raw curves
 preserve invalid/non-positive values; positive-sample percentiles exclude them,
 never mix cadence/providers, and state actual observed dates and sample count.
 
+If free KV writes are exhausted, no paid upgrade is attempted and the old
+manifest is retained. A temporary compressed CI retry file goes into the
+existing resumable workflow cache, not a public alternate backend. It is removed
+after successful publication. Retry reuse checks the parent manifest revision
+and exact immutable part hashes; completed staged keys are not written again.
+The workflow exposes a deferred-publication failure instead of claiming data is
+live. This step does not prevent unrelated collectors from attempting updates.
+
 ## Checks
 
 `python -m unittest discover -s tests -p test_valuation_kv.py`

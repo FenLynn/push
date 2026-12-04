@@ -71,14 +71,16 @@ jobs:
       - run: python -m unittest discover -s tests -p test_macro_remaining.py
       - run: python -m unittest discover -s tests -p test_market_native_recovery.py
       - run: python -m unittest discover -s tests -p test_valuation_kv.py
-      - name: Compact native daily valuations and bounded recent increments (KV only)
-        run: python scripts/collect_valuation.py --report artifacts/valuation-coverage.json
       - uses: actions/cache/restore@v4
         id: history-cache
         with:
           path: artifacts/macro-history-staging
           key: macro-history-v2-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: macro-history-v2-
+      - name: Compact native daily valuations and bounded recent increments (KV only)
+        id: valuations
+        continue-on-error: true
+        run: python scripts/collect_valuation.py --staging-dir artifacts/macro-history-staging/valuation --report artifacts/valuation-coverage.json
       - name: Restore complete hog weekly history first (KV only)
         run: python scripts/collect_macro_core.py --source pig --backfill --report artifacts/macro-pig-history.json
       - name: Repair verified forex history and first OMO release (KV only)
@@ -112,3 +114,6 @@ jobs:
             artifacts/market-*.json
             artifacts/macro-*.json
             artifacts/valuation-*.json
+      - name: Report deferred valuation publication without blocking other collectors
+        if: steps.valuations.outcome == 'failure'
+        run: exit 1

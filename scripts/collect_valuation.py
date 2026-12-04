@@ -18,6 +18,7 @@ def main():
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--backfill', action='store_true')
     parser.add_argument('--report')
+    parser.add_argument('--staging-dir')
     parser.add_argument('--source', choices=['all', 'industries', 'csi', 'legu'], default='all')
     args = parser.parse_args()
     if args.dry_run:
@@ -36,6 +37,8 @@ def main():
                 return {'success': response.status_code in (200, 404)}
         kv = ValuationKV(timeout_seconds=40, direct=True)
     archive, client, errors = ValuationArchive(kv), ValuationClient(), {}
+    if args.staging_dir and archive.restore_staging(args.staging_dir):
+        print('Restored verified compact valuation retry staging', flush=True)
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date().isoformat()
     if args.source in ('all', 'industries'):
         source = 'em_industry'
@@ -88,15 +91,25 @@ def main():
             archive.source_status('legu_sh000001')
         except Exception as exc:
             archive.source_status('legu_sh000001', exc); errors['legu_sh000001'] = str(exc)[:200]
-    result = archive.publish()
-    result.update(errors=errors, mode='dry-run' if args.dry_run else 'published', coverage=[{k: v.get(k) for k in ('sourceId', 'code', 'label', 'kind', 'frequency', 'count', 'firstDate', 'lastDate')} for v in archive.manifest['objects'].values()])
+    staging = archive.save_staging(args.staging_dir) if args.staging_dir else None
+    try:
+        result = archive.publish()
+        if staging:
+            staging.unlink(missing_ok=True)
+    except Exception as exc:
+        if not staging:
+            raise
+        errors['publication'] = str(exc)[:250]
+        result = {'storage': 'kv', 'status': 'publication_pending', 'objects': len(archive.manifest['objects']),
+                  'retainedPreviousManifest': True, 'retryStagingBytes': staging.stat().st_size}
+    result.update(errors=errors, mode='dry-run' if args.dry_run else 'pending' if 'publication' in errors else 'published', coverage=[{k: v.get(k) for k in ('sourceId', 'code', 'label', 'kind', 'frequency', 'count', 'firstDate', 'lastDate')} for v in archive.manifest['objects'].values()])
     if args.report:
         path = Path(args.report); path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps({k: v for k, v in result.items() if k != 'coverage'}, ensure_ascii=False), flush=True)
     # Individual missing optional official files retain their prior data; a new
     # source failure is explicit in the report, not fabricated as an empty success.
-    return int(not archive.manifest['objects'] or 'em_industry' in errors)
+    return int(not archive.manifest['objects'] or 'em_industry' in errors or 'publication' in errors)
 
 
 if __name__ == '__main__':

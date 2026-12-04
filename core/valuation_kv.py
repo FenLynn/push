@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import re
+from pathlib import Path
 
 KEY = 'dashboard:valuation:v1'
 PREFIX = 'valuation:history:v1:'
@@ -121,6 +122,27 @@ class ValuationArchive:
         self.manifest['sources'][source] = {'checkedAt': self.now, 'lastSuccessAt': old.get('lastSuccessAt') if error else self.now,
             'status': 'retained' if error else 'ok', 'error': str(error)[:180] if error else None}
 
+    def save_staging(self, directory):
+        """Temporary CI retry cache, never a second public data backend."""
+        path = Path(directory) / 'valuation-pending.json.gz'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        value = {'format': FORMAT, 'parentRevision': self.original.get('revision'),
+                 'manifest': self.manifest, 'parts': self.parts, 'changed': self.changed}
+        path.write_bytes(gzip.compress(packed(value).encode(), mtime=0))
+        return path
+
+    def restore_staging(self, directory):
+        path = Path(directory) / 'valuation-pending.json.gz'
+        if not path.exists():
+            return False
+        value = json.loads(gzip.decompress(path.read_bytes()))
+        if value.get('format') != FORMAT or value.get('parentRevision') != self.original.get('revision'):
+            return False
+        if value['manifest'].get('format') != FORMAT or any(p.get('format') != FORMAT for p in value['parts'].values()):
+            raise ValueError('Invalid temporary valuation staging')
+        self.manifest, self.parts, self.changed = value['manifest'], value['parts'], value.get('changed', 0)
+        return True
+
     def replace_monthly_snapshot(self, source, objects, rows):
         """A public monthly chart's moving latest point is not a daily archive.
 
@@ -192,10 +214,19 @@ class ValuationArchive:
             self.manifest['parts'][identity] = {'key': key, 'hash': checksum, 'source': part['source'], 'period': part['period'], 'bytes': len(serialized.encode())}
             if old:
                 self.manifest['retired'].append({'key': old['key'], 'retiredAt': self.now})
+        reused = 0
         for key, value in pending.items():
+            # A prior quota/network interruption can leave an immutable part
+            # staged without publishing the manifest. Reuse that exact hash.
+            existing = self.read(key)
+            if existing is not None:
+                if digest(existing) != key.rsplit(':', 1)[-1]:
+                    raise ValueError('Existing immutable valuation part is corrupt')
+                reused += 1
+                continue
             result = self.kv.put(key, value)
             if not result.get('success'):
-                raise RuntimeError('Valuation part staging failed; manifest not replaced')
+                raise RuntimeError('Valuation part staging failed; manifest not replaced: ' + str(result.get('error', 'unknown')))
         current = self.read(KEY)
         if (current or {}).get('revision') != self.original.get('revision'):
             raise RuntimeError('Concurrent valuation writer; previous manifest retained')
@@ -218,6 +249,6 @@ class ValuationArchive:
             self.manifest['retired'] = [r for r in self.manifest['retired'] if r['key'] not in removed]
             self.manifest['revision'] = digest({k: v for k, v in self.manifest.items() if k not in ('revision', 'generatedAt')})
             self.kv.put(KEY, packed(self.manifest))
-        return {'storage': 'kv', 'changedRows': self.changed, 'partWrites': len(pending),
+        return {'storage': 'kv', 'changedRows': self.changed, 'partWrites': len(pending) - reused, 'reusedParts': reused,
             'objects': len(self.manifest['objects']), 'activeBytes': sum(v['bytes'] for v in self.manifest['parts'].values()) + len(packed(self.manifest).encode()),
             'retiredParts': len(self.manifest['retired']), 'deletedParts': len(removed)}

@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 import unittest
+import tempfile
 from core.macro_core_kv import MemoryKV
 from core.valuation_kv import ValuationArchive, KEY, PREFIX, encode, decode, packed
 from core.valuation_sources import parse_industries
@@ -22,6 +23,27 @@ def rows(value=12.1234567890123, date='2026-12-04'):
 
 
 class ValuationTests(unittest.TestCase):
+    def test_temporary_retry_cache_and_partial_immutable_reuse_do_not_repeat_full_history_writes(self):
+        class QuotaKV(MemoryKV):
+            quota = False
+            def put(self, key, value):
+                if self.quota and key == KEY:
+                    return {'success': False, 'error': 'quota TEST ONLY'}
+                return super().put(key, value)
+        kv = QuotaKV(); a = ValuationArchive(kv)
+        a.upsert('test', META, rows(date='2017-01-03') + rows())
+        with tempfile.TemporaryDirectory() as directory:
+            a.save_staging(directory); kv.quota = True
+            with self.assertRaisesRegex(RuntimeError, 'manifest publication failed'):
+                a.publish()
+            self.assertNotIn(KEY, kv.values)
+            b = ValuationArchive(kv); self.assertTrue(b.restore_staging(directory))
+            kv.quota = False; result = b.publish()
+            self.assertEqual(result['partWrites'], 0)
+            self.assertEqual(result['reusedParts'], 2)
+            self.assertEqual(b.manifest['objects']['test:a1']['count'], 2)
+            self.assertFalse(ValuationArchive(kv).restore_staging(directory), 'A stale retry must not overwrite a newer manifest')
+
     def test_lossless_columnar_roundtrip_and_missing_values(self):
         body = {'dates': ['2017-01-03', '2017-01-05'], 'columns': {'pe': [12.1234567890123, None], 'pb': [-1.2, 0]}}
         self.assertEqual(decode(encode(body)), body)
