@@ -357,3 +357,15 @@ def test_engine_entrypoint_uses_page_delivery_and_requires_all_pages():
     engine = Engine()
     engine.register_source('paper', Source())
     assert engine.run_source('paper', ['pushplus']) is False
+
+
+def test_public_artifact_summary_excludes_papers_and_receipt(setup, monkeypatch, tmp_path):
+    _, _, ledger = setup
+    import core.paper_delivery as delivery_module
+    monkeypatch.setattr(delivery_module, '__file__', str(tmp_path / 'core/paper_delivery.py'))
+    ledger.journal('test-page', 'accepted', [{'title': 'private-title'}], 'private-receipt')
+    status_path = tmp_path / 'output/paper/audit/status_test-page.json'
+    status = json.loads(status_path.read_text(encoding='utf-8'))
+    assert status['paperCount'] == 1
+    assert 'records' not in status and 'receipt' not in status
+    assert 'private-title' not in status_path.read_text(encoding='utf-8')

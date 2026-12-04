@@ -116,6 +116,11 @@ class PaperDeliveryLedger:
             'status': status, 'records': records, 'receipt': receipt,
             'recordedAt': now_bjt().isoformat()}, ensure_ascii=False, indent=2), encoding='utf-8')
         os.replace(temporary, path)
+        # The repository is public. Only this redacted summary is uploaded.
+        status_path = directory / f'status_{page_id}.json'
+        status_path.write_text(json.dumps({'pageId': page_id, 'scope': self.scope,
+            'status': status, 'paperCount': len(records),
+            'recordedAt': now_bjt().isoformat()}, indent=2), encoding='utf-8')
 
 
 def deliver_pages(source, engine, source_name, messages, channel_names=None, sleep=time.sleep,

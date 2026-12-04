@@ -72,6 +72,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: paper-delivery-${{ github.run_id }}-${{ github.run_attempt }}
-          path: output/paper/audit/*.json
+          path: output/paper/audit/status_*.json
           if-no-files-found: ignore
           retention-days: 30
