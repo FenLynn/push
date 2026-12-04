@@ -144,7 +144,7 @@ class LongMarketHistoryClient(OfficialMacroClient):
             if urlparse(current.url).hostname != 'www.safe.gov.cn':
                 raise ValueError('Unexpected SAFE history redirect')
             current.encoding = 'utf-8'
-            tables = pd.read_html(io.StringIO(current.text))
+            tables = pd.read_html(io.StringIO(current.text), flavor='lxml')
             recent = next((frame for frame in reversed(tables) if '日期' in frame.columns), None)
             if recent is None or recent.empty:
                 raise ValueError('SAFE recent continuation missing; do not replace newer quotes with an old workbook')

@@ -34,6 +34,12 @@ def utc_now():
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
 
 
+class ArchiveConflict(RuntimeError):
+    def __init__(self, current):
+        super().__init__('Archive changed concurrently; rebase required instead of overwriting')
+        self.current = current
+
+
 class MemoryKV:
     enabled = True
 
@@ -65,6 +71,7 @@ class MacroKVArchive:
         self.manifest = copy.deepcopy(self.original)
         self.shards, self.pending = {}, {}
         self.changed, self.versions = 0, 0
+        self.releases, self.status_updates = [], {}
 
     def read(self, key):
         result = self.request('get', key)
@@ -127,7 +134,11 @@ class MacroKVArchive:
         fingerprint = digest({k: release.get(k) for k in ('group', 'url', 'publishedAt', 'publishedDate', 'text', 'records', 'schema')})
         prior_doc = self.manifest['documents'].get(doc_id)
         if prior_doc and prior_doc['hash'] == fingerprint:
-            return
+            if all(date in self.shard(group, date[:4])['series'].get(sid, {}).get('points', {})
+                   for _, date, sid in prepared):
+                return
+            # A source checkpoint alone must not conceal missing observations.
+            # Reconcile from the exact verified release, never from estimates.
         checked = []
         for record, date, sid in prepared:
             existing = next((r for r in self.manifest['series'] if r['id'] == sid), None)
@@ -155,7 +166,7 @@ class MacroKVArchive:
             self.pending[key] = document
         self.manifest['documents'][doc_id] = {'key': key, 'hash': fingerprint, 'group': group, 'url': release['url'],
             'firstSeenAt': first_seen, 'publishedDate': release.get('publishedDate'), 'publishedAt': release.get('publishedAt'),
-            'versions': version_number}
+            'collectedAt': collected, 'versions': version_number}
         for record, date, sid, shard in checked:
             value = record['value']
             metadata = {k: record[k] for k in ('metric', 'label', 'unit', 'frequency')}
@@ -183,13 +194,71 @@ class MacroKVArchive:
             row['points'][date] = point
             self.changed += 1
         self.versions += 1
+        self.releases.append(copy.deepcopy(release))
 
     def source_status(self, source, error=None):
         previous = self.manifest['sources'].get(source, {})
         self.manifest['sources'][source] = {'checkedAt': self.now, 'lastSuccessAt': previous.get('lastSuccessAt') if error else self.now,
             'status': 'retained' if error else 'ok', 'error': str(error)[:180] if error else None}
+        self.status_updates[source] = copy.deepcopy(self.manifest['sources'][source])
 
     def publish(self):
+        # KV has no compare-and-swap/lock. The GitHub concurrency group remains
+        # the single-writer boundary. A changed/stale REST read is never ignored:
+        # wait, reload and replay original releases against a complete new base.
+        # No network source is fetched twice and no failing write is retried here.
+        for attempt in range(3):
+            try:
+                result = self._publish_once()
+                result['conflictRetries'] = attempt
+                self.original = copy.deepcopy(self.manifest)
+                self.pending, self.releases, self.status_updates = {}, [], {}
+                return result
+            except ArchiveConflict as conflict:
+                if attempt == 2:
+                    raise
+                time.sleep((5, 15)[attempt])
+                current = self.read(self.key)
+                if current == self.original:
+                    continue  # A stale edge read caught up; retain our exact plan.
+                if (not current or current.get('version') != 1 or current.get('storage') != 'kv'
+                        or not isinstance(current.get('parts'), dict) or not isinstance(current.get('series'), list)):
+                    raise RuntimeError('Invalid concurrent manifest; previous snapshot retained') from conflict
+                if (current.get('generation', 0) < self.original.get('generation', 0)
+                        or current.get('generatedAt', '') < self.original.get('generatedAt', '')):
+                    # Never rebase onto an older cached generation, dropping new data.
+                    continue
+                self._rebase(current)
+        raise RuntimeError('KV publication could not converge; previous snapshot retained')
+
+    def _rebase(self, current):
+        releases = self.releases[:]
+        statuses = {key: copy.deepcopy(value) for key, value in self.manifest['sources'].items()
+                    if value != self.original.get('sources', {}).get(key)}
+        imports = {key: value for key, value in self.manifest.get('historyImports', {}).items()
+                   if self.original.get('historyImports', {}).get(key) != value}
+        self.original, self.manifest = copy.deepcopy(current), copy.deepcopy(current)
+        self.shards, self.pending, self.releases, self.status_updates = {}, {}, [], {}
+        self.changed, self.versions = 0, 0
+        for release in releases:
+            doc_id = digest({'url': release['url'], **({'group': release['group']} if self.domain != 'finance' else {})})[:24]
+            prior = current.get('documents', {}).get(doc_id)
+            incoming_date = release.get('publishedAt') or release.get('publishedDate') or ''
+            prior_date = (prior.get('publishedAt') or prior.get('publishedDate') or '') if prior else ''
+            # A later writer's version of the same document wins over an older
+            # collector snapshot; unrelated documents/years are merged normally.
+            if prior and (prior_date > incoming_date or (prior_date == incoming_date
+                    and prior.get('collectedAt', '') > self.now)):
+                imports.pop(doc_id, None)
+                continue
+            self.ingest(release)
+        for source, status in statuses.items():
+            if current.get('sources', {}).get(source, {}).get('checkedAt', '') <= status['checkedAt']:
+                self.manifest['sources'][source] = status
+                self.status_updates[source] = status
+        self.manifest.setdefault('historyImports', {}).update(imports)
+
+    def _publish_once(self):
         latest = {row['id']: row for row in self.manifest['series']}
         for part, shard in self.shards.items():
             checksum = digest(shard)
@@ -219,7 +288,9 @@ class MacroKVArchive:
             if values and values[-1].get('sourceName'):
                 latest[sid].update(source=values[-1]['sourceName'], quality=values[-1]['quality'])
         self.manifest['series'] = sorted(latest.values(), key=lambda row: row['id'])
-        self.manifest['generatedAt'] = self.now
+        self.manifest['generatedAt'] = max(self.now, self.original.get('generatedAt', ''))
+        self.manifest['generation'] = self.original.get('generation', 0) + 1
+        self.manifest['parentRevision'] = self.original.get('revision')
         self.manifest['revision'] = digest({k: v for k, v in self.manifest.items() if k not in ('revision', 'generatedAt', 'sources')})
         if len(packed(self.manifest).encode()) > 4 * 1024 * 1024:
             raise RuntimeError('Manifest growth requires explicit resharding; no truncation')
@@ -257,8 +328,8 @@ class MacroKVArchive:
                     raise RuntimeError('KV object write failed; previous manifest retained')
         # Concurrency is serialized by the workflow; this detects accidental second writers.
         current = self.read(self.key)
-        if (current or {}).get('revision') != self.original.get('revision'):
-            raise RuntimeError('Archive changed concurrently; retry instead of overwriting')
+        if current != self.original and not (current is None and not self.original.get('revision')):
+            raise ArchiveConflict(current)
         if not self.request('put', self.key, packed(self.manifest)).get('success'):
             raise RuntimeError('KV manifest publication failed')
         return {'storage': 'kv', 'series': len(latest), 'changed': self.changed, 'newReleaseVersions': self.versions,

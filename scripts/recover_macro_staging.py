@@ -16,11 +16,15 @@ from core.macro_core_kv import MacroKVArchive, digest
 def verify_staged(key, doc, group):
     if not isinstance(doc, dict) or doc.get('group') != group:
         return False
-    if doc.get('schema') != 'market-observations-v1' or urlparse(doc.get('url', '')).hostname != 'www.stats.gov.cn':
+    if doc.get('schema') not in ('market-observations-v1', 'verified-history-bundle-v1') or urlparse(doc.get('url', '')).hostname != 'www.stats.gov.cn':
         raise ValueError('Staged release source/schema not accepted')
     fingerprint = digest({k: doc.get(k) for k in ('group', 'url', 'publishedAt', 'publishedDate', 'text', 'records', 'schema')})
     if fingerprint != doc.get('hash') or not key.endswith(':' + fingerprint):
         raise ValueError(f'Staged release hash mismatch: {key} ({fingerprint}, stored {doc.get("hash")})')
+    if doc['schema'] == 'verified-history-bundle-v1':
+        # These are owned by backfill_macro_history's source checkpoints.
+        # Never replay an orphan bundle as an individual official publication.
+        return False
     return True
 
 

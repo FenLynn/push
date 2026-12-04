@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 from core.macro_core_kv import KEY, MacroKVArchive, MemoryKV
 from core.macro_core_sources import parse_omo, parse_credit, parse_profit, parse_safe_workbook, period
@@ -104,8 +105,75 @@ import core.macro_core_kv, core.macro_core_sources, scripts.collect_macro_core
     def test_concurrent_writer_is_not_overwritten(self):
         kv = MemoryKV(); a = MacroKVArchive(kv); a.ingest(release())
         kv.values[KEY] = json.dumps({'revision': 'another-writer'})
-        with self.assertRaises(RuntimeError): a.publish()
+        with patch('core.macro_core_kv.time.sleep'), self.assertRaises(RuntimeError): a.publish()
         self.assertEqual(json.loads(kv.values[KEY])['revision'], 'another-writer')
+
+    def test_conflict_rebases_original_releases_and_preserves_other_years_and_checkpoints(self):
+        kv = MemoryKV()
+        older = MacroKVArchive(kv, '2026-12-04T01:00:00Z'); older.ingest(release(8, '2025'))
+        older.manifest['historyImports'] = {'ours': 'verified-source-hash'}
+        newer = MacroKVArchive(kv, '2026-12-04T02:00:00Z'); newer.ingest(release(12)); newer.publish()
+        with patch('core.macro_core_kv.time.sleep'):
+            result = older.publish()
+        self.assertEqual(result['conflictRetries'], 1)
+        self.assertEqual(older.manifest['series'][0]['count'], 2)
+        self.assertEqual(older.manifest['series'][0]['latest']['value'], 12)
+        self.assertEqual(older.manifest['series'][0]['previous']['value'], 8)
+        self.assertEqual(older.manifest['historyImports']['ours'], 'verified-source-hash')
+        self.assertGreater(older.manifest['generation'], newer.manifest['generation'])
+        self.assertGreaterEqual(older.manifest['generatedAt'], newer.manifest['generatedAt'])
+
+    def test_rebase_cannot_revert_newer_same_document_snapshot_or_source_status(self):
+        kv = MemoryKV()
+        older = MacroKVArchive(kv, '2026-12-04T01:00:00Z'); older.ingest(release(8)); older.source_status('creditstructure', 'old failure')
+        newer = MacroKVArchive(kv, '2026-12-04T02:00:00Z'); newer.ingest(release(12)); newer.source_status('creditstructure'); newer.publish()
+        with patch('core.macro_core_kv.time.sleep'):
+            older.publish()
+        self.assertEqual(older.manifest['series'][0]['latest']['value'], 12)
+        self.assertEqual(older.manifest['sources']['creditstructure']['status'], 'ok')
+        self.assertEqual(older.manifest['documents'], newer.manifest['documents'])
+
+    def test_stale_manifest_is_retried_but_never_used_as_a_rebase(self):
+        kv = MemoryKV(); initial = MacroKVArchive(kv, '2026-12-03T00:00:00Z')
+        initial.ingest(release(6, '2025')); initial.publish(); stale = kv.values[KEY]
+        new = MacroKVArchive(kv, '2026-12-04T00:00:00Z'); new.ingest(release(10)); new.publish()
+        update = MacroKVArchive(kv, '2026-12-04T03:00:00Z'); update.ingest(release(14))
+        get, reads = kv.get, []
+        def delayed(key):
+            if key == KEY:
+                reads.append(key)
+                if len(reads) <= 2: return {'success': True, 'value': stale}
+            return get(key)
+        kv.get = delayed
+        with patch('core.macro_core_kv.time.sleep'):
+            result = update.publish()
+        self.assertEqual(result['conflictRetries'], 1)
+        self.assertEqual(update.manifest['series'][0]['count'], 2)
+        self.assertEqual(update.manifest['series'][0]['latest']['value'], 14)
+
+    def test_quota_failure_is_not_retried_as_a_manifest_conflict(self):
+        kv = MemoryKV(); archive = MacroKVArchive(kv); archive.ingest(release())
+        kv.put_many = lambda _: {'success': False, 'error': 'free usage limit'}
+        with patch('core.macro_core_kv.time.sleep') as wait, self.assertRaises(RuntimeError): archive.publish()
+        wait.assert_not_called()
+        self.assertNotIn(KEY, kv.values)
+
+    def test_repeated_conflicts_stop_at_bound_without_overwriting_current_manifest(self):
+        kv = MemoryKV(); seed = MacroKVArchive(kv); seed.ingest(release()); seed.publish()
+        archive = MacroKVArchive(kv); archive.ingest(release(14)); writes = len(kv.writes)
+        get = kv.get
+        def always_changed(key):
+            if key == KEY:
+                value = json.loads(kv.values[KEY])
+                value['generation'] += 1
+                value['revision'] = str(value['generation'])
+                kv.values[KEY] = json.dumps(value)
+            return get(key)
+        kv.get = always_changed
+        with patch('core.macro_core_kv.time.sleep') as wait, self.assertRaisesRegex(RuntimeError, 'rebase required'):
+            archive.publish()
+        self.assertEqual(wait.call_count, 2)
+        self.assertNotIn(KEY, kv.writes[writes:])
 
     def test_invalid_release_does_not_partially_mutate_archive(self):
         kv = MemoryKV(); a = MacroKVArchive(kv); a.ingest(release()); a.publish()

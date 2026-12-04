@@ -34,6 +34,16 @@ class MarketObservationsTests(unittest.TestCase):
         self.assertEqual(point['firstSeenAt'], staged['firstSeenAt'])
         staged['records'][0]['value'] = 999
         with self.assertRaises(ValueError): verify_staged(key, staged, 'materialprices')
+    def test_orphan_history_bundles_are_not_replayed_as_individual_articles(self):
+        from scripts.backfill_macro_history import bundle_releases
+        archive = MacroKVArchive(MemoryKV())
+        release = parse_nbs(article('2026年11月中旬流通领域重要生产资料市场价格变动情况',
+            table([['电解铜（1#）', '吨', 100, 0, 0]])), 'https://www.stats.gov.cn/test', 'materialprices')
+        archive.ingest(bundle_releases('materialprices', [release], '2026'))
+        key, doc = next(iter(archive.pending.items()))
+        self.assertFalse(verify_staged(key, doc, 'materialprices'))
+        doc['records'][0]['value'] = 999
+        with self.assertRaises(ValueError): verify_staged(key, doc, 'materialprices')
     def test_fourth_quarter_is_december_not_the_publication_january(self):
         self.assertEqual(nbs_date('2025年四季度全国规模以上工业产能利用率'), '2025-12-31')
         self.assertEqual(nbs_date('2024年第四季度全国工业产能利用率'), '2024-12-31')

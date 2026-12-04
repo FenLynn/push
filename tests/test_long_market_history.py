@@ -1,6 +1,8 @@
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from core.long_market_history import parse_shibor, parse_bonds, parse_sugar, parse_forex_frame
+from core.long_market_history import parse_shibor, parse_bonds, parse_sugar, parse_forex_frame, LongMarketHistoryClient
 
 
 class NativeHistoryTests(unittest.TestCase):
@@ -29,3 +31,19 @@ class NativeHistoryTests(unittest.TestCase):
         records = parse_forex_frame(pd.DataFrame([{'日期': '1994-01-01', '美元': 870, '欧元': None, '日元': 8.2, '英镑': 1300}]))
         self.assertEqual({r['metric']: r['value'] for r in records}, {'usd': 8.7, 'gbp': 13, 'jpy': 8.2})
         self.assertTrue(all(r['date'] == '1994-01-01' for r in records))
+
+    def test_forex_workbook_continuation_uses_installed_html_parser_and_keeps_source_urls(self):
+        import pandas as pd
+        client = LongMarketHistoryClient()
+        workbook = 'https://www.safe.gov.cn/test.xlsx'
+        query = 'https://www.safe.gov.cn/AppStructured/hlw/RMBQuery.do'
+        response = SimpleNamespace(url=query, text='<table><tr><th>日期</th><th>美元</th><th>欧元</th><th>日元</th><th>英镑</th></tr>'
+                                   '<tr><td>2026-12-04</td><td>700</td><td>--</td><td>--</td><td>--</td></tr></table>',
+                                   content=b'TEST ONLY', raise_for_status=lambda: None)
+        with patch.object(client, 'get', side_effect=lambda url, binary=False: b'TEST ONLY' if binary else
+                          '<a href="/test.xlsx">人民币汇率中间价</a>'), \
+             patch.object(client.session, 'post', return_value=response), \
+             patch('pandas.read_excel', return_value=pd.DataFrame([{'日期': '1994-01-01', '美元': 870, '欧元': None, '日元': None, '英镑': None}])):
+            result = next(client.collect('forex'))
+        self.assertEqual([(r['date'], r['value']) for r in result['records']], [('1994-01-01', 8.7), ('2026-12-04', 7)])
+        self.assertEqual([r['sourceUrl'] for r in result['records']], [workbook, query])
