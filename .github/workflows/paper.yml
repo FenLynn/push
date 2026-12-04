@@ -16,9 +16,14 @@ on:
         required: false
         default: ''
 
+concurrency:
+  group: paper-delivery-${{ inputs.mode || 'production' }}
+  cancel-in-progress: false
+
 jobs:
   run:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -61,3 +66,12 @@ jobs:
             echo "📢 Production 模式：发送到 paper 群组 (--topic paper)"
             python main.py run paper --topic paper
           fi
+
+      - name: Preserve paper delivery audit
+        if: always() && steps.claim-scheduled-slot.outputs.claimed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-delivery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: output/paper/audit/*.json
+          if-no-files-found: ignore
+          retention-days: 30

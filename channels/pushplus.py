@@ -41,6 +41,10 @@ class PushPlusChannel(ChannelInterface):
         # 检查内容长度，如果过长则分割发送
         content_str = str(message.content)
         if message.metadata.get('disable_split'):
+            if message.metadata.get('paper_delivery') and len(content_str) > safe_length:
+                message.metadata['pushplus_outcome'] = 'failed'
+                print('[PushPlus] Refusing oversized paper page before submission.')
+                return False
             if len(content_str) > safe_length:
                 print(f"[PushPlus] Warning: content length {len(content_str)} exceeds {safe_length}, but disable_split is set; sending as-is.")
             return self._send_single(message)
@@ -86,6 +90,12 @@ class PushPlusChannel(ChannelInterface):
             "content": str(message.content),
             "template": template
         }
+        if message.metadata.get('paper_delivery'):
+            from datetime import datetime, timedelta
+            from core.paper_delivery import BJT
+            # A delayed server request must not become tomorrow's catch-up push.
+            expires = datetime.fromisoformat(message.metadata['date']).replace(tzinfo=BJT) + timedelta(days=1)
+            data['timestamp'] = int(expires.timestamp() * 1000) - 1
         
         # topic 映射：优先从 config.ini [pushplus.topics] 读取，兜底使用内置默认值
         _BUILTIN_TOPICS = {'baobao': 12, 'family': 13, 'stock': 14, 'paper': 15}
@@ -110,12 +120,23 @@ class PushPlusChannel(ChannelInterface):
             
             result = response.json()
             if result.get('code') == 200:
+                if message.metadata.get('paper_delivery'):
+                    message.metadata['pushplus_outcome'] = 'accepted'
+                    message.metadata['pushplus_receipt'] = result.get('data') or ''
                 print(f"[PushPlus] Sent: {message.title}")
                 return True
             else:
+                if message.metadata.get('paper_delivery'):
+                    message.metadata['pushplus_outcome'] = 'failed'
                 print(f"[PushPlus] Failed: {result.get('msg')}")
                 return False
                 
         except Exception as e:
+            if message.metadata.get('paper_delivery'):
+                # A connection timeout occurs before submission; a read timeout
+                # can occur after the server accepted the message.
+                status = getattr(getattr(e, 'response', None), 'status_code', 0) or 0
+                rejected = isinstance(e, requests.ConnectTimeout) or 400 <= status < 500
+                message.metadata['pushplus_outcome'] = 'failed' if rejected else 'unknown'
             print(f"[PushPlus] Error: {str(e)}")
             return False

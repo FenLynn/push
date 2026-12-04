@@ -124,6 +124,9 @@ class Engine:
             if not isinstance(results, list):
                 results = [results]
             
+            if callable(getattr(source, 'deliver_messages', None)):
+                return source.deliver_messages(self, source_name, results, channel_names) == len(results)
+
             total_success = 0
             
             for idx, message in enumerate(results):

@@ -218,24 +218,30 @@ def run_modules(modules_to_run, topic='me', token=None, title=None, **kwargs):
             if not isinstance(results, list):
                 results = [results]
             
-            module_msg_success = 0
-            for idx, message in enumerate(results):
-                # 3. Handle delay for multiple messages (e.g. Paper)
-                if idx > 0:
-                    logger.info(f"Waiting 5s before next push to ensure order ({idx+1}/{len(results)})...")
-                    time.sleep(5)
+            if callable(getattr(source, 'deliver_messages', None)):
+                for idx, message in enumerate(results):
+                    if title:
+                        message.title = title + (f' ({idx+1}/{len(results)})' if len(results) > 1 else '')
+                module_msg_success = source.deliver_messages(engine, name, results)
+            else:
+                module_msg_success = 0
+                for idx, message in enumerate(results):
+                    # 3. Handle delay for multiple messages (e.g. Paper)
+                    if idx > 0:
+                        logger.info(f"Waiting 5s before next push to ensure order ({idx+1}/{len(results)})...")
+                        time.sleep(5)
 
-                # 4. 覆盖标题 (如果指定)
-                if title:
-                    logger.info(f"Overriding title to: {title}")
-                    message.title = title
-                    if len(results) > 1:
-                        message.title += f" ({idx+1}/{len(results)})"
+                    # 4. 覆盖标题 (如果指定)
+                    if title:
+                        logger.info(f"Overriding title to: {title}")
+                        message.title = title
+                        if len(results) > 1:
+                            message.title += f" ({idx+1}/{len(results)})"
                 
-                # 4. 推送
-                # Use None to send to all registered channels
-                if engine.run_with_message(message, name, channel_names=None):
-                    module_msg_success += 1
+                    # 4. 推送
+                    # Use None to send to all registered channels
+                    if engine.run_with_message(message, name, channel_names=None):
+                        module_msg_success += 1
 
             if module_msg_success == len(results) and hasattr(source, 'after_send_success'):
                 try:

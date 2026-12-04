@@ -9,6 +9,12 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 UTC = timezone.utc
+BJT = timezone(timedelta(hours=8))
+
+
+def bjt_naive_now():
+    return datetime.now(BJT).replace(tzinfo=None)
+
 
 # Add project root to sys.path to import core modules
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -203,7 +209,7 @@ def ensure_audit_dir():
 
 def write_ingest_audit(summary):
     out_dir = ensure_audit_dir()
-    stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    stamp = bjt_naive_now().strftime('%Y%m%d_%H%M%S')
     latest_path = os.path.join(out_dir, 'latest_ingest_audit.json')
     archive_path = os.path.join(out_dir, f'ingest_{stamp}.json')
     payload = json.dumps(summary, ensure_ascii=False, indent=2)
@@ -216,7 +222,7 @@ def write_ingest_audit(summary):
 
 def write_crossref_audit(summary, label='crossref'):
     out_dir = ensure_audit_dir()
-    stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    stamp = bjt_naive_now().strftime('%Y%m%d_%H%M%S')
     latest_path = os.path.join(out_dir, f'latest_{label}_audit.json')
     archive_path = os.path.join(out_dir, f'{label}_{stamp}.json')
     payload = json.dumps(summary, ensure_ascii=False, indent=2)
@@ -228,7 +234,7 @@ def write_crossref_audit(summary, label='crossref'):
 
 
 def is_entry_within_retention(dt, now=None):
-    reference = now or datetime.now()
+    reference = now or bjt_naive_now()
     return dt >= reference - timedelta(days=ARTICLE_RETENTION_DAYS)
 
 
@@ -281,12 +287,12 @@ def compute_staleness_hours(value='', now=None):
     dt = parse_datetime_text(value)
     if dt is None:
         return None
-    reference = now or datetime.now()
+    reference = now or bjt_naive_now()
     return round((reference - dt).total_seconds() / 3600, 2)
 
 
 def evaluate_ingest_health(before_markers, after_markers, total_new, fetch_failed_total, now=None):
-    reference = now or datetime.now()
+    reference = now or bjt_naive_now()
     latest_last_seen = after_markers.get('latest_last_seen') or after_markers.get('latest_created') or ''
     stale_hours = compute_staleness_hours(latest_last_seen, reference)
     no_change = bool(after_markers and before_markers and after_markers == before_markers)
@@ -320,7 +326,7 @@ def extract_entry_datetime(entry):
         return datetime(*entry.published_parsed[:6]), 'published'
     if hasattr(entry, 'updated_parsed') and entry.updated_parsed:
         return datetime(*entry.updated_parsed[:6]), 'updated'
-    return datetime.now(), 'fallback_now'
+    return bjt_naive_now(), 'fallback_now'
 
 
 def ensure_articles_schema(d1_client):
@@ -388,7 +394,7 @@ def upsert_article_state(d1_client, identity, first_seen_at='', last_seen_at='',
     first_seen_text = str(first_seen_at or '').strip()
     last_seen_text = str(last_seen_at or first_seen_at or '').strip()
     published_text = str(published_at or '').strip()
-    updated_at = last_seen_text or datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    updated_at = last_seen_text or bjt_naive_now().strftime('%Y-%m-%d %H:%M:%S')
     touch_due = f"""
         COALESCE(NULLIF(excluded.last_seen_at, ''), '') <> ''
         AND (
@@ -514,7 +520,7 @@ def backfill_legacy_finalized_rows(d1_client):
     cutoff = f'-{LEGACY_FINALIZE_DELAY_MINUTES} minutes'
     count_rows = query_rows(
         d1_client,
-        "SELECT COUNT(*) AS cnt FROM articles WHERE COALESCE(ingest_finalized_at, '') = '' AND datetime(created_at) <= datetime('now', ?)",
+        "SELECT COUNT(*) AS cnt FROM articles WHERE COALESCE(ingest_finalized_at, '') = '' AND datetime(created_at) <= datetime('now', '+8 hours', ?)",
         [cutoff],
     )
     pending = int((count_rows[0] if count_rows else {}).get('cnt', 0) or 0)
@@ -529,7 +535,7 @@ def backfill_legacy_finalized_rows(d1_client):
                         first_seen_at = COALESCE(NULLIF(first_seen_at, ''), created_at),
                         last_seen_at = COALESCE(NULLIF(last_seen_at, ''), created_at)
         WHERE COALESCE(ingest_finalized_at, '') = ''
-          AND datetime(created_at) <= datetime('now', ?)
+          AND datetime(created_at) <= datetime('now', '+8 hours', ?)
         """,
         [cutoff],
     )
@@ -540,7 +546,7 @@ def cleanup_stale_inflight_rows(d1_client):
     cutoff = f'-{INGEST_STALE_HOURS} hours'
     count_rows = query_rows(
         d1_client,
-        "SELECT COUNT(*) AS cnt FROM articles WHERE COALESCE(ingest_finalized_at, '') = '' AND COALESCE(ingest_batch_id, '') != '' AND datetime(created_at) <= datetime('now', ?)",
+        "SELECT COUNT(*) AS cnt FROM articles WHERE COALESCE(ingest_finalized_at, '') = '' AND COALESCE(ingest_batch_id, '') != '' AND datetime(created_at) <= datetime('now', '+8 hours', ?)",
         [cutoff],
     )
     stale_rows = int((count_rows[0] if count_rows else {}).get('cnt', 0) or 0)
@@ -548,7 +554,7 @@ def cleanup_stale_inflight_rows(d1_client):
         return {'deleted': 0, 'staleHours': INGEST_STALE_HOURS}
 
     d1_client.query(
-        "DELETE FROM articles WHERE COALESCE(ingest_finalized_at, '') = '' AND COALESCE(ingest_batch_id, '') != '' AND datetime(created_at) <= datetime('now', ?)",
+        "DELETE FROM articles WHERE COALESCE(ingest_finalized_at, '') = '' AND COALESCE(ingest_batch_id, '') != '' AND datetime(created_at) <= datetime('now', '+8 hours', ?)",
         [cutoff],
     )
     return {'deleted': stale_rows, 'staleHours': INGEST_STALE_HOURS}
@@ -561,7 +567,7 @@ def finalize_ingest_batch(d1_client, batch_id):
         [batch_id],
     )
     row_count = int((count_rows[0] if count_rows else {}).get('cnt', 0) or 0)
-    finalized_at = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    finalized_at = bjt_naive_now().strftime('%Y-%m-%d %H:%M:%S')
     if row_count > 0:
         d1_client.query(
             "UPDATE articles SET ingest_finalized_at = ? WHERE ingest_batch_id = ? AND COALESCE(ingest_finalized_at, '') = ''",
@@ -1135,7 +1141,7 @@ def backfill_recent_embedded_metadata(d1_client, lookback_hours=None, limit=400)
         SELECT id, title, link, published_at, created_at, source_name, source_type, content,
                doi, authors, volume, issue, pages, metadata_source
         FROM articles
-        WHERE created_at > datetime('now', ?)
+        WHERE created_at > datetime('now', '+8 hours', ?)
           AND source_type = 'journal'
           AND (
               COALESCE(doi, '') = ''
@@ -1221,7 +1227,7 @@ def enrich_recent_articles_with_crossref(d1_client, lookback_hours=None, limit=N
         SELECT id, title, link, published_at, created_at, source_name, source_type, content,
                doi, authors, volume, issue, pages, metadata_source
         FROM articles
-        WHERE created_at > datetime('now', ?)
+        WHERE created_at > datetime('now', '+8 hours', ?)
           AND source_type = 'journal'
                     AND COALESCE(doi, '') = ''
         ORDER BY created_at DESC
@@ -1293,7 +1299,7 @@ def enrich_recent_articles_with_crossref(d1_client, lookback_hours=None, limit=N
         if not update_fields:
             continue
 
-        update_fields['crossref_updated_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        update_fields['crossref_updated_at'] = bjt_naive_now().strftime('%Y-%m-%d %H:%M:%S')
         assignments = ', '.join(f"{field} = ?" for field in update_fields)
         params = list(update_fields.values()) + [item['id']]
         result = d1_client.query(f'UPDATE articles SET {assignments} WHERE id = ?', params)
@@ -1635,7 +1641,7 @@ def process_feed_and_insert(feed, d1_client, batch_id=''):
             link = entry.link
             aid = hashlib.md5(link.encode('utf-8')).hexdigest()
             title = entry.title
-            seen_at = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            seen_at = bjt_naive_now().strftime('%Y-%m-%d %H:%M:%S')
             
             entry_payload = build_entry_content(entry, link)
             identity = build_article_identity(title, link, entry_payload['doi'], feed['title'])
@@ -1716,7 +1722,7 @@ def process_feed_and_insert(feed, d1_client, batch_id=''):
                 feed['title'], 
                 feed.get('type', 'journal'), 
                 entry_payload['content'][:16000], 
-                datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                bjt_naive_now().strftime('%Y-%m-%d %H:%M:%S'),
                 entry_payload['doi'],
                 entry_payload['authors'],
                 entry_payload['volume'],
@@ -1872,7 +1878,7 @@ def main():
 
     # 4. Cleanup Old Data (Retention: 7 days)
     print("Cleaning up old articles...")
-    d1.query("DELETE FROM articles WHERE datetime(COALESCE(NULLIF(first_seen_at, ''), created_at)) < datetime('now', ?)", [f'-{ARTICLE_RETENTION_DAYS} days'])
+    d1.query("DELETE FROM articles WHERE datetime(COALESCE(NULLIF(first_seen_at, ''), created_at)) < datetime('now', '+8 hours', ?)", [f'-{ARTICLE_RETENTION_DAYS} days'])
 
     # 5. Crossref sidecar enriches latest rows after RSS/page metadata are persisted.
     print('Backfilling embedded paper metadata...')

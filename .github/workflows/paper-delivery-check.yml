@@ -1,0 +1,39 @@
+name: Paper delivery regression checks
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'sources/paper/**'
+      - 'core/paper_delivery.py'
+      - 'core/engine.py'
+      - 'channels/pushplus.py'
+      - 'main.py'
+      - 'scripts/fetch_to_d1.py'
+      - 'scripts/backfill_paper_delivery.py'
+      - 'tests/test_paper*'
+      - '.github/workflows/paper*.yml'
+  pull_request:
+    paths:
+      - 'sources/paper/**'
+      - 'core/paper_delivery.py'
+      - 'channels/pushplus.py'
+      - 'tests/test_paper*'
+      - '.github/workflows/paper*.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  offline-delivery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt pytest
+      - name: Offline delivery and source regressions (no production secrets)
+        run: python -m pytest tests/test_paper_delivery.py tests/test_paper_dedup.py tests/test_paper_feed_sources.py tests/test_paper_feed_integration.py tests/test_main_delivery_status.py -q

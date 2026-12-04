@@ -32,6 +32,7 @@ from core.env import get_env_config
 from core.config import config
 from core.llm_factory import LLMFactory
 from core.paper_feed_sources import fetch_supported_feed
+from core.paper_delivery import PaperDeliveryLedger, deliver_pages, now_bjt
 
 
 class PaperSource(BaseSource):
@@ -174,8 +175,6 @@ class PaperSource(BaseSource):
         for candidate in (
             article.get('doi'),
             article.get('link'),
-            article.get('content'),
-            article.get('title'),
         ):
             match = self.DOI_PATTERN.search(str(candidate or ''))
             if match:
@@ -363,12 +362,12 @@ class PaperSource(BaseSource):
         source_norm = self._normalize_title_for_dedupe(source_name)
         link_norm = self._normalize_link_for_dedupe(article.get('link', ''))
 
-        if source_norm and title_norm:
-            raw_key = f'title|{source_norm}|{title_norm}'
-            kind = 'title'
-        elif doi:
+        if doi:
             raw_key = f'doi|{doi}'
             kind = 'doi'
+        elif source_norm and title_norm:
+            raw_key = f'title|{source_norm}|{title_norm}'
+            kind = 'title'
         elif link_norm:
             raw_key = f'link|{link_norm}'
             kind = 'link'
@@ -377,8 +376,20 @@ class PaperSource(BaseSource):
             kind = 'fallback'
 
         digest = hashlib.sha256(raw_key.encode('utf-8')).hexdigest()
+        primary_key = f'{kind}:{digest}'
+        aliases = [primary_key]
+        if source_norm and title_norm:
+            legacy = 'title:' + hashlib.sha256(f'title|{source_norm}|{title_norm}'.encode('utf-8')).hexdigest()
+            if legacy not in aliases:
+                aliases.append(legacy)
+        for alias_kind, value in [('doi', doi), ('link', link_norm)]:
+            if value:
+                alias = f'{alias_kind}:' + hashlib.sha256(f'{alias_kind}|{value}'.encode('utf-8')).hexdigest()
+                if alias not in aliases:
+                    aliases.append(alias)
         return {
-            'dedupe_key': f'{kind}:{digest}',
+            'dedupe_key': primary_key,
+            'dedupe_keys': aliases,
             'dedupe_kind': kind,
             'title': str(article.get('title') or '').strip(),
             'link': str(article.get('link') or '').strip(),
@@ -410,26 +421,31 @@ class PaperSource(BaseSource):
         d1.ensure_table(self.PUSH_SEEN_TABLE, schema)
 
     def _fetch_seen_push_keys(self, d1, identities: list) -> set:
-        keys = [item['dedupe_key'] for item in identities if item.get('dedupe_key')]
+        ledger = PaperDeliveryLedger(d1, self.topic)
+        keys = list(dict.fromkeys(key for item in identities
+                    for key in item.get('dedupe_keys') or [item['dedupe_key']]))
         if not keys:
             return set()
 
-        seen_keys = set()
+        saved = {}
         chunk_size = 80
         for start in range(0, len(keys), chunk_size):
             batch = keys[start:start + chunk_size]
             placeholders = ','.join('?' for _ in batch)
-            sql = f"SELECT dedupe_key FROM {self.PUSH_SEEN_TABLE} WHERE dedupe_key IN ({placeholders})"
-            res = d1.query(sql, batch)
+            sql = f"SELECT dedupe_key,doi FROM {self.PUSH_SEEN_TABLE} WHERE dedupe_key IN ({placeholders})"
+            res = d1.query(sql, [ledger.key(key) for key in batch])
             if not res.get('success'):
-                self.logger.warning('Failed to fetch paper seen keys: %s', res.get('error'))
-                return set()
+                raise RuntimeError('Cannot read paper delivery ledger; refusing unverified resend')
 
             rows = res.get('data', [])
             results = rows[0].get('results', []) if rows and isinstance(rows[0], dict) else []
-            seen_keys.update(str(item.get('dedupe_key') or '').strip() for item in results if item.get('dedupe_key'))
+            saved.update({item['dedupe_key']: item.get('doi', '') for item in results})
 
-        return seen_keys
+        return {identity['dedupe_key'] for identity in identities
+                if any(ledger.key(key) in saved and
+                       (not identity.get('doi') or not saved[ledger.key(key)] or
+                        identity['doi'].upper() == saved[ledger.key(key)].upper())
+                       for key in identity.get('dedupe_keys') or [identity['dedupe_key']])}
 
     def _ensure_article_batch_columns(self, d1):
         res = d1.query("PRAGMA table_info(articles)")
@@ -461,7 +477,7 @@ class PaperSource(BaseSource):
                 first_seen_at = COALESCE(NULLIF(first_seen_at, ''), created_at),
                 last_seen_at = COALESCE(NULLIF(last_seen_at, ''), created_at)
             WHERE COALESCE(ingest_finalized_at, '') = ''
-              AND datetime(created_at) <= datetime('now', ?)
+              AND datetime(created_at) <= datetime('now', '+8 hours', ?)
             """,
             [cutoff],
         )
@@ -469,13 +485,14 @@ class PaperSource(BaseSource):
     def _build_d1_article_sql(self, limit: int = 0) -> str:
         limit_clause = f" LIMIT {limit}" if limit > 0 else ""
         return (
-            f"SELECT * FROM articles WHERE datetime(COALESCE(NULLIF(first_seen_at, ''), created_at)) > datetime('now', '-{self.PAST_HOURS} hours') "
+            f"SELECT * FROM articles WHERE datetime(COALESCE(NULLIF(first_seen_at, ''), created_at)) > datetime('now', '+8 hours', '-{self.PAST_HOURS} hours') "
+            "AND datetime(COALESCE(NULLIF(first_seen_at, ''), created_at)) <= datetime('now', '+8 hours') "
             "AND COALESCE(ingest_finalized_at, '') != '' ORDER BY datetime(COALESCE(NULLIF(first_seen_at, ''), created_at)) DESC, datetime(created_at) DESC"
             f"{limit_clause}"
         )
 
     def _count_inflight_rows(self, d1) -> int:
-        sql = f"SELECT COUNT(*) AS cnt FROM articles WHERE datetime(COALESCE(NULLIF(first_seen_at, ''), created_at)) > datetime('now', '-{self.PAST_HOURS} hours') AND COALESCE(ingest_finalized_at, '') = ''"
+        sql = f"SELECT COUNT(*) AS cnt FROM articles WHERE datetime(COALESCE(NULLIF(first_seen_at, ''), created_at)) > datetime('now', '+8 hours', '-{self.PAST_HOURS} hours') AND COALESCE(ingest_finalized_at, '') = ''"
         res = d1.query(sql)
         if not res.get('success'):
             return 0
@@ -494,6 +511,7 @@ class PaperSource(BaseSource):
 
     def _dedupe_current_window_rows(self, rows: list) -> list:
         deduped = {}
+        alias_owner = {}
         for row in rows:
             identity = self._build_push_dedupe_identity({
                 'title': row.get('title'),
@@ -503,7 +521,22 @@ class PaperSource(BaseSource):
                 'created_at': row.get('created_at') or '',
                 'doi': row.get('doi') or '',
             }, row.get('source_name', 'Unknown'))
-            current = deduped.get(identity['dedupe_key'])
+            owners = {alias_owner[key] for key in identity['dedupe_keys'] if key in alias_owner and
+                      (not identity['doi'] or not deduped[alias_owner[key]]['identity']['doi'] or
+                       identity['doi'] == deduped[alias_owner[key]]['identity']['doi'])}
+            owner = next(iter(owners), identity['dedupe_key'])
+            current = deduped.get(owner)
+            for other in owners - {owner}:
+                merged = deduped.pop(other)
+                if self._rank_window_row(merged['row']) > self._rank_window_row(current['row']):
+                    current = merged
+                for key, value in list(alias_owner.items()):
+                    if value == other:
+                        alias_owner[key] = owner
+            if current is not None:
+                deduped[owner] = current
+            for key in identity['dedupe_keys']:
+                alias_owner[key] = owner
             if current is not None:
                 self._run_audit['skippedDuplicateRows'] += 1
                 self._append_audit_example('duplicateExamples', {
@@ -516,8 +549,10 @@ class PaperSource(BaseSource):
                 if self._rank_window_row(row) <= self._rank_window_row(current['row']):
                     continue
 
-            deduped[identity['dedupe_key']] = {'row': row, 'identity': identity}
+            deduped[owner] = {'row': row, 'identity': identity}
 
+        for owner, item in deduped.items():
+            item['identity']['dedupe_keys'] = [key for key, value in alias_owner.items() if value == owner]
         return sorted(
             deduped.values(),
             key=lambda item: (
@@ -527,55 +562,14 @@ class PaperSource(BaseSource):
             reverse=True,
         )
 
-    def after_send_success(self):
-        if not self._pending_seen_records:
-            return
-
+    def _delivery_ledger(self):
         from core.d1_client import D1Client
-        d1 = D1Client()
-        if not d1.enabled:
-            self.logger.warning('Skip persisting paper seen ledger because D1 is disabled.')
-            self._pending_seen_records = []
-            return
+        client = D1Client()
+        self._ensure_push_seen_table(client)
+        return PaperDeliveryLedger(client, self.topic)
 
-        self._ensure_push_seen_table(d1)
-        now_text = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        success = 0
-
-        unique_records = {}
-        for item in self._pending_seen_records:
-            dedupe_key = item.get('dedupe_key')
-            if dedupe_key and dedupe_key not in unique_records:
-                unique_records[dedupe_key] = item
-
-        for item in unique_records.values():
-            sql = f"""
-            INSERT INTO {self.PUSH_SEEN_TABLE}
-            (dedupe_key, dedupe_kind, source_name, title, link, doi, published_at, first_seen_created_at, first_pushed_at, last_pushed_at, push_count, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-            ON CONFLICT(dedupe_key) DO UPDATE SET
-                dedupe_kind = excluded.dedupe_kind,
-                source_name = COALESCE(NULLIF(excluded.source_name, ''), {self.PUSH_SEEN_TABLE}.source_name),
-                title = COALESCE(NULLIF(excluded.title, ''), {self.PUSH_SEEN_TABLE}.title),
-                link = COALESCE(NULLIF(excluded.link, ''), {self.PUSH_SEEN_TABLE}.link),
-                doi = COALESCE(NULLIF(excluded.doi, ''), {self.PUSH_SEEN_TABLE}.doi),
-                published_at = COALESCE(NULLIF(excluded.published_at, ''), {self.PUSH_SEEN_TABLE}.published_at),
-                last_pushed_at = excluded.last_pushed_at,
-                push_count = {self.PUSH_SEEN_TABLE}.push_count + 1,
-                updated_at = excluded.updated_at
-            """
-            params = [
-                item['dedupe_key'], item['dedupe_kind'], item['source_name'], item['title'], item['link'],
-                item['doi'], item['published_at'], item['created_at'], now_text, now_text, now_text
-            ]
-            res = d1.query(sql, params)
-            if res.get('success'):
-                success += 1
-            else:
-                self.logger.warning('Failed to persist paper seen ledger for %s: %s', item['title'], res.get('error'))
-
-        self.logger.info('Paper seen ledger persisted: %s/%s', success, len(unique_records))
-        self._pending_seen_records = []
+    def deliver_messages(self, engine, source_name, messages, channel_names=None):
+        return deliver_pages(self, engine, source_name, messages, channel_names)
 
     def _load_keywords(self):
         """从配置文件加载关键词"""
@@ -723,267 +717,123 @@ class PaperSource(BaseSource):
 
         return split_pages
 
+    def _render_final_pages(self, today_info, pages):
+        journal_totals = {}
+        journal_indices = {}
+        for page in pages:
+            for feed in page:
+                journal = feed['journal']
+                journal_totals[journal] = journal_totals.get(journal, 0) + 1
+                journal_indices.setdefault(journal, len(journal_indices) + 1)
+        appearances = {}
+        global_index = 1
+        rendered = []
+        for index, page in enumerate(pages, 1):
+            for feed in page:
+                journal = feed['journal']
+                appearances[journal] = appearances.get(journal, 0) + 1
+                feed['articles_nu'] = len(feed['data'])
+                feed['total_nu'] = sum(len(group['data']) for group in today_info['paper']
+                                       if group['journal'] == journal)
+                feed['page_label'] = self.to_roman_num(appearances[journal]) if journal_totals[journal] > 1 else ''
+                feed['journal_global_idx'] = journal_indices[journal]
+                for article in feed['data']:
+                    article['global_idx'] = global_index
+                    global_index += 1
+            rendered.append(self._generate_html(self._build_page_info(
+                today_info, page, current_page=index, total_pages=len(pages), is_first_page=index == 1)))
+        return rendered
+
     def run(self) -> list:
-        """运行获取流程并返回消息列表"""
+        run_stamp = now_bjt()
         self._pending_seen_records = []
-        self._run_audit.update({
-            'startedAt': datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S'),
-            'includedArticles': 0,
-            'includedJournals': 0,
-            'inflightRowsSkipped': 0,
-            'skippedSeen': 0,
-            'skippedDuplicateRows': 0,
-            'skippedKeyword': 0,
-            'seenExamples': [],
-            'duplicateExamples': [],
-            'keywordExamples': [],
-            'pendingSeen': 0,
-        })
+        self._run_audit.update(startedAt=run_stamp.strftime('%Y-%m-%d %H:%M:%S'),
+            rawRows=0, includedArticles=0, includedJournals=0, inflightRowsSkipped=0,
+            skippedSeen=0, skippedDuplicateRows=0, skippedKeyword=0,
+            seenExamples=[], duplicateExamples=[], keywordExamples=[], pendingSeen=0)
         today_info = self._get_data()
-        # Remove early return to allow "No Update" message generation
-            
-        # ── 分页逻辑 ─────────────────────────────────────────────────────────
-        # TEMPLATE_OVERHEAD: CSS(~1500) + banner/footer(~500) + 缓冲
-        # 注意：每个期刊标题行约 180 chars，也必须算入，否则实际 HTML > PushPlus 20000 限制
-        TEMPLATE_OVERHEAD = 2000
-        JOURNAL_HEADER_COST = 180   # <div class="jg"><div class="jn">...的 HTML 开销
-        all_pages = []
-        current_papers = []
-        current_page_size = TEMPLATE_OVERHEAD  # 从框架开销开始计算
-
-        def settle_page():
-            nonlocal current_papers, current_page_size
-            if current_papers:
-                all_pages.append(current_papers)
-                current_papers = []
-                current_page_size = TEMPLATE_OVERHEAD
-
-        for feed in today_info['paper']:
-            articles = feed['data']
-            if not articles:
-                continue
-
-            journal_articles_to_page = []
-            for art_idx, art in enumerate(articles):
-                remaining_articles = articles[art_idx:]
-                if not journal_articles_to_page and current_papers and len(remaining_articles) >= self.MIN_JOURNAL_ARTICLES_AT_PAGE_START:
-                    preview_count = min(self.MIN_JOURNAL_ARTICLES_AT_PAGE_START, len(remaining_articles))
-                    preview_cost = JOURNAL_HEADER_COST + self._estimate_article_window_size(remaining_articles, preview_count)
-                    if current_page_size + preview_cost > self.MAX_PAGE_SIZE:
-                        settle_page()
-
-                est_size = self._estimate_article_size(art)
-                # 新期刊的第一篇需要额外计算期刊标题行开销
-                is_first_of_journal = not journal_articles_to_page
-                header_cost = JOURNAL_HEADER_COST if is_first_of_journal else 0
-
-                if current_page_size + header_cost + est_size > self.MAX_PAGE_SIZE:
-                    if journal_articles_to_page:
-                        current_papers.append({
-                            'journal': feed['journal'],
-                            'data': journal_articles_to_page,
-                            'articles_nu': len(journal_articles_to_page)
-                        })
-                        journal_articles_to_page = []
-                    settle_page()
-                    # 新页上，这个期刊仍需要标题行
-                    header_cost = JOURNAL_HEADER_COST
-
-                if not journal_articles_to_page:
-                    # 计入本期刊标题行开销（正式开始此期刊在当前页）
-                    current_page_size += JOURNAL_HEADER_COST
-                journal_articles_to_page.append(art)
-                current_page_size += est_size
-
-            if journal_articles_to_page:
-                current_papers.append({
-                    'journal': feed['journal'],
-                    'data': journal_articles_to_page,
-                    'articles_nu': len(journal_articles_to_page)
-                })
-
-        # ArXiv / S2 优先尝试并入当前未结算页（current_papers）
-        extra_feeds = []
-        arxiv_data = today_info.get('arxiv', [])
-        if arxiv_data:
-            extra_feeds.append({
-                'journal': 'ArXiv Preprints (领域追踪)',
-                'data': arxiv_data,
-                'articles_nu': len(arxiv_data)
-            })
-
-        s2_data = today_info.get('s2', [])
-        if s2_data:
-            extra_feeds.append({
-                'journal': 'Scholar Updates (学者动态)',
-                'data': s2_data,
-                'articles_nu': len(s2_data)
-            })
-
-        for feed in extra_feeds:
-            feed_size = sum(self._estimate_article_size(a) for a in feed['data'])
-            if current_page_size + feed_size <= self.MAX_PAGE_SIZE:
-                # 并入当前页
-                current_papers.append(feed)
-                current_page_size += feed_size
-            else:
-                # 当前页没位置：先结算，再开新页
-                settle_page()
-                current_papers.append(feed)
-                current_page_size = TEMPLATE_OVERHEAD + feed_size
-
-        # 全部期刊和附加源处理完毕，结算最后一页
-        settle_page()
-
-        # Update total counts for metadata and UI header
-        virtual_journals = (1 if arxiv_data else 0) + (1 if s2_data else 0)
-        virtual_articles = len(arxiv_data) + len(s2_data)
-        today_info['journals'] += virtual_journals
-        today_info['articles_sum'] += virtual_articles
-
-        flattened_segments = self._flatten_paginated_segments(all_pages)
-        if flattened_segments:
-            rough_lengths = []
-            for page_papers in all_pages:
-                normalized_page = self._clone_page_papers(page_papers)
-                rough_lengths.append(self._render_page_length(today_info, normalized_page))
-
-            if any(length > self.MAX_PAGE_SIZE for length in rough_lengths):
-                overflow_lengths = [length for length in rough_lengths if length > self.MAX_PAGE_SIZE]
-                self.logger.warning(
-                    "Estimated paper pages overflowed after render (%s); rebuilding pagination with global actual-length packing.",
-                    ', '.join(str(length) for length in overflow_lengths),
-                )
-
-            all_pages = self._split_page_by_render_length(today_info, flattened_segments)
-
-        base_title = f'学术文献{time.strftime("%m-%d", time.localtime())}'
-
-        # 如果无任何更新，推送一条提醒消息
-        if not all_pages:
-            html_content = f"""
-            <div style="padding: 30px; text-align: center; background-color: #f9fafb; border-radius: 12px; border: 1px solid #e5e7eb; margin: 20px;">
-                <p style="font-size: 18px; color: #374151; font-weight: bold; margin-bottom: 10px;">今日无最新论文更新</p>
-                <p style="font-size: 14px; color: #6b7280;">由于所监测的 RSS 源在过去 {self.PAST_HOURS} 小时内未发布新文章，或未命中您的关键词，因此今日无摘要生成。</p>
-            </div>
-            """
-            self._run_audit['includedArticles'] = 0
-            self._run_audit['includedJournals'] = 0
+        today_info['today'] = run_stamp.date().isoformat()
+        # Extra sources and RSS fallback use the same successful-delivery ledger.
+        extra = [('arxiv', 'ArXiv Preprints (领域追踪)'), ('s2', 'Scholar Updates (学者动态)')]
+        for key, journal in extra:
+            if today_info.get(key):
+                today_info['paper'].append({'journal': journal, 'data': today_info[key],
+                                            'articles_nu': len(today_info[key])})
+        feeds = today_info['paper']
+        identities = []
+        for feed in feeds:
+            for article in feed['data']:
+                record = article.get('paper_record') or self._build_push_dedupe_identity(article, feed['journal'])
+                article['paper_record'] = record
+                identities.append(record)
+        ledger = self._delivery_ledger()
+        ledger.ensure()
+        uncertain = ledger.recover()
+        self._uncertain_today = ledger.uncertain_today
+        seen = self._fetch_seen_push_keys(ledger.client, identities)
+        batch_seen = {}
+        for feed in feeds:
+            included = []
+            for article in feed['data']:
+                record = article['paper_record']
+                keys = set(record['dedupe_keys'])
+                duplicate = any(key in batch_seen and
+                                (not record['doi'] or not batch_seen[key] or record['doi'] == batch_seen[key])
+                                for key in keys)
+                if record['dedupe_key'] in seen or keys & uncertain or duplicate:
+                    continue
+                batch_seen.update({key: record['doi'] for key in keys})
+                included.append(article)
+            feed['data'] = included
+            feed['articles_nu'] = len(included)
+        today_info['paper'] = [feed for feed in feeds if feed['data']]
+        today_info['journals'] = len(today_info['paper'])
+        today_info['articles_sum'] = sum(feed['articles_nu'] for feed in today_info['paper'])
+        # A rerun with everything already acknowledged must be silent.
+        if not today_info['articles_sum']:
             self._write_run_audit()
-            return [Message(
-                title=base_title,
-                content=html_content,
-                type=ContentType.HTML,
-                tags=['paper', 'academic', self.topic],
-                metadata={'date': today_info['today'], 'count': 0, 'disable_split': True}
-            )]
-
-        # 注：split_oversized_pages 已移除（会导致分割页丢失CSS）
-        # 估算已修正为只统计渲染字段，精度足够
-
-        # 生成消息列表
+            return []
+        pages = self._split_page_by_render_length(today_info, today_info['paper'])
+        while True:
+            html_pages = self._render_final_pages(today_info, pages)
+            overflow = next((index for index, content in enumerate(html_pages)
+                             if len(content) > self.MAX_PAGE_SIZE), None)
+            if overflow is None:
+                break
+            page = pages[overflow]
+            if sum(len(feed['data']) for feed in page) == 1:
+                raise RuntimeError('A single paper exceeds the safe page limit; no oversized push was sent')
+            tail = page[-1]
+            article = tail['data'].pop()
+            journal = tail['journal']
+            if not tail['data']:
+                page.pop()
+            if overflow + 1 == len(pages):
+                pages.append([])
+            following = pages[overflow + 1]
+            if following and following[0]['journal'] == journal:
+                following[0]['data'].insert(0, article)
+            else:
+                following.insert(0, {'journal': journal, 'data': [article], 'articles_nu': 1})
+        base_title = '学术文献' + run_stamp.strftime('%m-%d')
         messages = []
-        global_idx = 1       # 文章全局序号（跨页连续）
-        journal_page_tracker = {}  # j_name -> 当前出现次数
-
-        # 预先计算每个期刊在总分页中出现的次数（跨页被拆分时需要分卷标签）
-        journal_total_pages = {}
-        for pg in all_pages:
-            for f in pg:
-                journal_total_pages[f['journal']] = journal_total_pages.get(f['journal'], 0) + 1
-
-        # 预分配期刊唯一序号：按首次出现顺序，跨页续篇复用同一序号
-        journal_idx_map = {}   # j_name -> 唯一期刊序号
-        _jidx = 1
-        for pg in all_pages:
-            for f in pg:
-                if f['journal'] not in journal_idx_map:
-                    journal_idx_map[f['journal']] = _jidx
-                    _jidx += 1
-
-        total_pages = len(all_pages)
-        for idx, page_papers in enumerate(all_pages):
-            is_first_page = (idx == 0)
-
-            for f_item in page_papers:
-                j_name = f_item['journal']
-                count = journal_page_tracker.get(j_name, 0) + 1
-                journal_page_tracker[j_name] = count
-
-                # 跨页被拆分的期刊加罗马数字分卷标签
-                f_item['page_label'] = self.to_roman_num(count) if journal_total_pages[j_name] > 1 else ""
-
-                # 全天该期刊总文章数（用于显示 x/y 篇）
-                if j_name in ['ArXiv Preprints (领域追踪)', 'Scholar Updates (学者动态)']:
-                    f_item['total_nu'] = f_item['articles_nu']
-                else:
-                    f_item['total_nu'] = next(
-                        (p['articles_nu'] for p in today_info['paper'] if p['journal'] == j_name),
-                        f_item['articles_nu']
-                    )
-
-                # 跨页续篇复用同一序号（不再递增），确保同一期刊始终是同一个数字
-                f_item['journal_global_idx'] = journal_idx_map[j_name]
-
-                for article in f_item['data']:
-                    article['global_idx'] = global_idx
-                    global_idx += 1
-
-            
-            # 准备渲染上下文，始终保留全天指标
-            page_info = self._build_page_info(
-                today_info,
-                page_papers,
-                current_page=idx + 1,
-                total_pages=total_pages,
-                is_first_page=is_first_page,
-                full_report=False,
-            )
-            
-            # 渲染模板
-            html_content = self._generate_html(page_info)
-            
-            # 标题处理
-            title = base_title
-            if total_pages > 1:
-                title += f'({idx+1}/{total_pages})'
-            
+        for index, (page, content) in enumerate(zip(pages, html_pages), 1):
+            records = [article['paper_record'] for feed in page for article in feed['data']]
             messages.append(Message(
-                title=title,
-                content=html_content,
-                type=ContentType.HTML,
-                tags=['paper', 'academic', self.topic],
-                metadata={
-                    'date': today_info['today'],
-                    'page': idx+1,
-                    'total_pages': total_pages,
-                    'count': sum(f['articles_nu'] for f in page_papers),
-                    'disable_split': True,
-                }
-            ))
-            
-        # 生成一份包含全天所有数据的完整 HTML 用于本地查阅 (OVERWRITE latest.html with FULL data)
-        full_info = self._build_page_info(
-            today_info,
-            today_info['paper'],
-            current_page=1,
-            total_pages=1,
-            is_first_page=True,
-            full_report=True,
-        )
-        full_html = self._generate_html(full_info)
+                title=base_title + (f'({index}/{len(pages)})' if len(pages) > 1 else ''),
+                content=content, type=ContentType.HTML, tags=['paper', 'academic', self.topic],
+                metadata={'date': today_info['today'], 'page': index, 'total_pages': len(pages),
+                          'count': len(records), 'disable_split': True, 'paper_delivery': True,
+                          'paper_records': records}))
+        full_html = self._generate_html(self._build_page_info(today_info, today_info['paper'], full_report=True))
         out_path = os.path.join(os.path.dirname(__file__), '../../output/paper/latest.html')
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        with open(out_path, 'w', encoding='utf-8') as f:
-            f.write(full_html)
-        print(f"[Paper] Unified full report saved to: {out_path} ({len(full_html)} bytes)")
-
-        self._run_audit['includedArticles'] = today_info['articles_sum']
-        self._run_audit['includedJournals'] = today_info['journals']
+        with open(out_path, 'w', encoding='utf-8') as output:
+            output.write(full_html)
+        self._run_audit.update(includedArticles=today_info['articles_sum'], includedJournals=today_info['journals'])
         self._write_run_audit()
-
         return messages
-    
+
     def _get_osa_past_hours(self) -> int:
         """OSA 特殊时间处理"""
         now = datetime.now()
@@ -1165,7 +1015,7 @@ class PaperSource(BaseSource):
             return []
             
         all_arxiv = []
-        now = datetime.now()
+        now = datetime.now(timezone.utc)
         
         for name, query in queries.items():
             self.logger.info(f"[Paper] Searching ArXiv for {name}: {query}")
@@ -1196,7 +1046,7 @@ class PaperSource(BaseSource):
                     
                     # 时间窗口过滤：仅保留最近 PAST_HOURS 内的论文
                     try:
-                        dt = datetime.strptime(pub_date, "%Y-%m-%dT%H:%M:%SZ")
+                        dt = datetime.strptime(pub_date, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
                         if now - dt > timedelta(hours=self.PAST_HOURS):
                             continue
                     except Exception:
@@ -1298,8 +1148,7 @@ class PaperSource(BaseSource):
         from core.d1_client import D1Client
         d1 = D1Client()
         if not d1.enabled:
-            print("[Paper] D1 is disabled. Falling back to RSS.")
-            return self._get_data_from_rss()
+            raise RuntimeError('Paper delivery ledger is unavailable')
             
         self._ensure_article_batch_columns(d1)
         self._backfill_legacy_article_finalization(d1)
@@ -1309,8 +1158,7 @@ class PaperSource(BaseSource):
         sql = self._build_d1_article_sql(limit)
         res = d1.query(sql)
         if not res.get('success'):
-            print(f"[Paper] D1 Query failed: {res.get('error')}")
-            return self._get_data_from_rss()
+            raise RuntimeError('Paper article query failed; refusing unverified RSS fallback')
             
         rows = res.get('data', [])
         real_rows = []
@@ -1327,6 +1175,10 @@ class PaperSource(BaseSource):
                     "articles_sum": 0, "journals_title": [], "paper": []}
 
         current_rows = self._dedupe_current_window_rows(real_rows)
+        ledger = self._delivery_ledger()
+        ledger.ensure()
+        uncertain_keys = ledger.recover()
+        seen_keys = self._fetch_seen_push_keys(d1, [item['identity'] for item in current_rows])
 
         grouped = {} 
         
@@ -1354,6 +1206,9 @@ class PaperSource(BaseSource):
         for item in current_rows:
             row = item['row']
             identity = item['identity']
+            if identity['dedupe_key'] in seen_keys or set(identity['dedupe_keys']) & uncertain_keys:
+                self._run_audit['skippedSeen'] += 1
+                continue
             # Format Journal Name
             raw_j_name = row.get('source_name', 'Unknown')
             j_name = smart_title(raw_j_name)
@@ -1370,6 +1225,8 @@ class PaperSource(BaseSource):
                 'published_at': row.get('published_at') or '',
                 'created_at': row.get('created_at') or '',
                 'dedupe_key': identity['dedupe_key'],
+                'dedupe_keys': identity['dedupe_keys'],
+                'paper_record': identity,
                 'dedupe_kind': identity['dedupe_kind'],
                 'doi': identity['doi'],
             }
@@ -1397,6 +1254,7 @@ class PaperSource(BaseSource):
                 except: pass
             
             grouped[j_name]['data'].append(art)
+            self._pending_seen_records.append(identity)
             
         final_paper_data = []
         total_articles_sum = 0
