@@ -10,6 +10,15 @@ from sources.damai.source import DamaiSource
 
 
 class LifeCatalogTests(unittest.TestCase):
+    def test_snapshot_keeps_existing_push_summary_fields(self):
+        source = LifeSource.__new__(LifeSource)
+        data = {'tv_list': [{'name': 'A'}], 'show_list': [], 'douban_list': [], 'book_list': [{'name': 'B'}]}
+        with patch.object(source, '_get_combined_data', return_value={}), patch.object(source, '_reuse_recent_snapshot', return_value=(data, {})):
+            payload = source.collect_snapshot()
+        self.assertEqual(payload['summary']['tvCount'], 1)
+        self.assertEqual(payload['summary']['bookCount'], 1)
+        self.assertEqual(payload['summary']['movieCount'], 0)
+
     def test_book_page_preserves_details_rating_period_and_subject_link(self):
         html = '''<div id="content"><h1>11月热门图书榜</h1></div><ul class="chart-dashed-list">
           <li class="media"><h2><a href="https://book.douban.com/subject/123/">Book A</a></h2>

@@ -53,6 +53,10 @@ class LifeSource(BaseSource):
             'sourceStatus': source_status,
             'summary': {f'{key}Count': len(items) for key, items in payload.items() if isinstance(items, list)},
         })
+        payload['summary'].update({
+            'tvCount': len(payload['tvList']), 'showCount': len(payload['showList']),
+            'movieCount': len(payload['doubanList']), 'bookCount': len(payload['bookList']),
+        })
         return payload
     
     def _reuse_recent_snapshot(self, data):
