@@ -1,5 +1,14 @@
 name: "Finance: Native valuation daily update"
 on:
+  push:
+    branches: [main]
+    paths:
+      - core/valuation_kv.py
+      - core/valuation_sources.py
+      - scripts/collect_valuation.py
+      - tests/test_valuation_kv.py
+      - .github/workflows/valuation-kv.yml
+      - .github/workflows/macro-core-kv.yml
   schedule:
     # 08:05 Beijing, shortly after the free daily KV operation budget resets.
     - cron: '5 0 * * *'

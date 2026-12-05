@@ -80,6 +80,11 @@ This is an estimate/reservation for this valuation collector, NOT an account-wid
 remaining-quota counter; other account workloads can still exhaust Cloudflare's
 free allowance. No paid upgrade, D1 or deployment CLI is used.
 
+Valuation source/config pushes now trigger the valuation-only workflow, rather
+than accidentally launching all historical macro backfills. Full finance
+dispatches remain intact. The first config-triggered full backfill from this
+repair was cancelled after valuation succeeded, to avoid unrelated write load.
+
 ## Checks
 
 `python -m unittest discover -s tests -p test_valuation_kv.py`

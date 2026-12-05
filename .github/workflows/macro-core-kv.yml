@@ -10,10 +10,6 @@ on:
       - core/pig_history_source.py
       - core/long_market_history.py
       - core/market_native_recovery.py
-      - core/valuation_kv.py
-      - core/valuation_sources.py
-      - scripts/collect_valuation.py
-      - tests/test_valuation_kv.py
       - scripts/collect_market_native.py
       - scripts/collect_macro_core.py
       - scripts/backfill_macro_history.py
@@ -27,7 +23,6 @@ on:
       - tests/test_long_market_history.py
       - tests/test_macro_remaining.py
       - tests/test_market_native_recovery.py
-      - .github/workflows/macro-core-kv.yml
   workflow_dispatch:
     inputs:
       source:
