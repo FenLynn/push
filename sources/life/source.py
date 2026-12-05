@@ -7,7 +7,8 @@ from sources.base import BaseSource
 from core import Message, ContentType
 from core.template import TemplateEngine
 from core.dashboard_snapshot import export_dashboard_snapshot, load_dashboard_snapshot
-from sources.life.catalog import LIFE_FIELDS, source_info, parse_book_page, parse_movie_chart, public_url, box_in_yi
+from sources.life.catalog import LIFE_FIELDS, source_info, parse_book_page, parse_movie_chart, public_url, box_in_yi, image_url
+from sources.life.details import enrich_lists
 
 class LifeSource(BaseSource):
     """娱乐数据源 (电影/电视剧/综艺)"""
@@ -47,6 +48,7 @@ class LifeSource(BaseSource):
     def collect_snapshot(self):
         """Collect once; the normal push job and snapshot-only verification share it."""
         data, source_status = self._reuse_recent_snapshot(self._get_combined_data())
+        data = enrich_lists(data, getattr(self, '_previous_life_payload', {}))
         payload = {remote: data.get(local, []) for local, remote in LIFE_FIELDS.items()}
         payload.update({
             'schemaVersion': 2,
@@ -63,6 +65,7 @@ class LifeSource(BaseSource):
         """Keep the last good list when a daily upstream briefly fails."""
         previous = load_dashboard_snapshot('life') or {}
         previous_payload = previous.get('payload') if isinstance(previous.get('payload'), dict) else {}
+        self._previous_life_payload = previous_payload
         previous_status = previous_payload.get('sourceStatus') if isinstance(previous_payload.get('sourceStatus'), dict) else {}
         previous_generated_at = str(previous.get('generatedAt') or '')
         now = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -349,6 +352,8 @@ class LifeSource(BaseSource):
                 'source': collection,
                 'detail': str(item.get('card_subtitle') or '')[:180],
                 'ratingCount': (item.get('rating') or {}).get('count') or '',
+                'image': image_url((item.get('cover') or {}).get('url')),
+                'year': str(item.get('year') or ''),
             } for item in items[:10] if item.get('title')]
         except Exception as e:
             print(f"[Life] Douban collection {collection} Error: {e}")
@@ -374,6 +379,7 @@ class LifeSource(BaseSource):
                         'is_new': item.get('is_new', False),
                         'id': str(item.get('id') or ''), 'url': public_url(item.get('url')),
                         'source': 'movie_hot_gaia',
+                        'image': image_url(item.get('cover')),
                     })
                 return res
             return self._get_douban_collection('movie_hot_gaia', 'https://m.douban.com/movie/')
@@ -401,6 +407,7 @@ class LifeSource(BaseSource):
                         'is_new': item.get('is_new', False),
                         'id': str(item.get('id') or ''), 'url': public_url(item.get('url')),
                         'source': 'movie_high_rate',
+                        'image': image_url(item.get('cover')),
                     })
                 return res
             return self._get_douban_collection('movie_top250', 'https://m.douban.com/movie/')

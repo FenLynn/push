@@ -50,6 +50,18 @@ def public_url(value, base='https://book.douban.com/'):
     return url
 
 
+def image_url(value):
+    """Keep upstream image URLs only; never copy image bytes into snapshots."""
+    value = str(value or '').strip()
+    if value.startswith('//'):
+        value = 'https:' + value
+    parsed = urlparse(value)
+    host = (parsed.hostname or '').lower()
+    return value if parsed.scheme == 'https' and not parsed.username and not parsed.password and (
+        host.endswith('.doubanio.com') or host.endswith('.showstart.com') or host.endswith('.meituan.net')
+    ) else ''
+
+
 def source_info(key, items):
     first = next((item for item in items if isinstance(item, dict)), {})
     source = first.get('source') or DEFAULT_SOURCE.get(key, '')
@@ -84,6 +96,7 @@ def parse_book_page(html, kind):
         count = row.select_one('.subject-rating .ml8')
         details = clean(abstract.get_text(' ', strip=True)) if abstract else ''
         tags = [clean(tag.get_text(' ', strip=True)) for tag in row.select('.subject-tags .tag')]
+        cover = row.select_one('img[src]')
         result.append({
             'id': re.search(r'/subject/(\d+)/', url).group(1),
             'name': name, 'url': url, 'source': kind, 'period': period,
@@ -91,6 +104,7 @@ def parse_book_page(html, kind):
             'category': next((tag for tag in tags if '上榜' not in tag), ''),
             'rate': clean(rating.get_text()) if rating else '',
             'ratingCount': re.sub(r'\D', '', count.get_text()) if count else '',
+            'image': image_url(cover.get('src')) if cover else '',
         })
     return result[:20]
 
@@ -109,12 +123,14 @@ def parse_movie_chart(html):
         rating = row.select_one('.rating_nums')
         count = row.select_one('.star .pl')
         detail = row.select_one('.pl2 p')
+        cover = row.select_one('img[src]')
         result.append({
             'id': re.search(r'/subject/(\d+)/', url).group(1),
             'name': name, 'url': url, 'source': 'movie_new',
             'rate': clean(rating.get_text()) if rating else '',
             'ratingCount': re.sub(r'\D', '', count.get_text()) if count else '',
             'detail': clean(detail.get_text(' ', strip=True)) if detail else '',
+            'image': image_url(cover.get('src')) if cover else '',
         })
     return result
 

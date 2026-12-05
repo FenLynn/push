@@ -1,8 +1,10 @@
 """Parse the public ShowStart listing without executing its hydration JavaScript."""
 import re
+import json
 from datetime import datetime, timedelta, timezone
 
 from bs4 import BeautifulSoup
+from sources.life.catalog import image_url
 
 BJT = timezone(timedelta(hours=8))
 
@@ -23,6 +25,13 @@ def parse_showstart_page(html, city):
     rows = soup.select('a.show-item[href]')
     events = []
     seen = set()
+    # Posters are literal JSON strings in Nuxt listData. Read data, never execute JS.
+    posters = {}
+    for match in re.finditer(r'\{id:(\d+),title:(?:"(?:\\.|[^"\\])*"|\w+),poster:("(?:\\.|[^"\\])*")', html):
+        try:
+            posters[match.group(1)] = image_url(json.loads(match.group(2)))
+        except (ValueError, TypeError):
+            continue
     for row in rows:
         match = re.fullmatch(r'/event/(\d+)', row.get('href', ''))
         if not match or match.group(1) in seen:
@@ -41,7 +50,7 @@ def parse_showstart_page(html, city):
             'title': title, 'time': raw_time, 'raw_time': raw_time,
             'price': price or '以来源页面为准', 'venue': city, 'site': venue,
             'link': f'https://www.showstart.com/event/{match.group(1)}',
-            'img': '', 'is_today': False,
+            'img': posters.get(match.group(1), ''), 'artist': re.sub(r'^艺人\s*[:：]\s*', '', text('.artist'))[:180], 'is_today': False,
         })
     # Distinguish an understood empty result from an error / changed layout.
     recognized = bool(events) or bool(soup.select('.empty-box, .el-empty'))

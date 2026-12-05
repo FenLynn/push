@@ -13,6 +13,7 @@ from core.d1_client import D1Client
 from core.dashboard_snapshot import export_dashboard_snapshot
 from core.dashboard_snapshot import load_dashboard_snapshot
 from sources.damai.catalog import BJT, event_time, parse_showstart_page
+from sources.damai.details import enrich_events
 from datetime import datetime, timedelta, timezone
 
 class DamaiSource(BaseSource):
@@ -382,6 +383,7 @@ class DamaiSource(BaseSource):
                 'price': event.get('price', ''),
                 'link': event.get('link', ''),
                 'image': event.get('img', ''),
+                'artist': event.get('artist', ''),
                 'isNew': not snapshot_only and event_id in incremental_ids,
                 'startsAt': event_ts.isoformat(),
             })
@@ -426,6 +428,7 @@ class DamaiSource(BaseSource):
                 'updatedAt': updated_at if fresh or city_items else '', 'attemptedAt': stamp,
             }
         events.sort(key=lambda item: (item['startsAt'], item['city'], item['title']))
+        events = enrich_events(events[:80], payload.get('events') or [])
         return {
             'schemaVersion': 2, 'source': 'showstart', 'sourceLabel': '秀动',
             'sourceUrl': 'https://www.showstart.com/event/list',

@@ -24,10 +24,18 @@
 
 失败只沿用最后成功的数据，不能通过重新发布快照延长有效期。一般列表及演出缓存最多 3 天；年度票房、月度图书榜最多 14 天。缓存期间显示原采集时间；过期清空并显示暂未获取。某城市失败不覆盖其他城市的成功数据。
 
+## 封面与简介
+
+榜单保留源站给出的 HTTPS 封面链接，秀动海报直接读取列表中的 Nuxt 字符串数据，不执行脚本。KV 仅存链接和有长度上限的文本，不下载或写入图片、Base64。网页只激活选中条目的图片；源站拒绝或链接失效时显示占位和来源入口，不会影响简介阅读。
+
+豆瓣详情使用公开移动接口，按同一作品去重、各榜前十项轮流补齐。每轮最多 48 次详情请求，最多 3 个并发，40 秒后不再启动新请求；成功简介缓存 14 天，失败至少隔 24 小时才再试。演出每轮最多补 12 场简介，同样最多 3 个并发并复用前次快照。失败保留已有简介及其原时间。首轮限额未覆盖的作品在以后采集时继续补齐，不伪造简介。
+
+票房榜只在作品名唯一且完全一致时复用已有电影封面与简介，不把同名的不同作品强行对应，也不把推荐评分写成票房。详情字段含 `image`、`intro`、`year`、`genres`、`creators`、`duration`、`detailUpdatedAt` 和 `detailAttemptedAt`；这些字段不改变榜单自身的来源与采集时间。
+
 ## 验证和更新
 
 ```bash
-python -m unittest tests.test_life_catalog tests.test_dashboard_snapshot
+python -m unittest tests.test_life_catalog tests.test_life_details tests.test_dashboard_snapshot
 python scripts/refresh_life_snapshots.py --module all --output artifacts/life-verified.json
 ```
 

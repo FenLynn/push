@@ -98,8 +98,9 @@ class ShowStartCatalogTests(unittest.TestCase):
         self.assertIsNone(event_time('2026/02/30 20:00'))
         self.assertFalse(parse_showstart_page('<title>Access denied</title>', '成都')[1])
 
+    @patch('sources.damai.source.enrich_events', side_effect=lambda events, previous: events)
     @patch('sources.damai.source.load_dashboard_snapshot')
-    def test_partial_city_failure_keeps_only_unexpired_original_city_data(self, load):
+    def test_partial_city_failure_keeps_only_unexpired_original_city_data(self, load, enrich):
         now = dt.datetime.now(dt.timezone.utc)
         future = (now + dt.timedelta(days=1)).astimezone(BJT).strftime('%Y/%m/%d %H:%M')
         old = (now - dt.timedelta(days=1)).isoformat()
