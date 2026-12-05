@@ -6,6 +6,7 @@ from core.macro_core_kv import MemoryKV
 from core.valuation_kv import ValuationArchive, KEY, PREFIX, BUDGET_KEY, encode, decode, packed
 from core.valuation_sources import parse_industries, parse_csi_history, parse_funddb_chinext, parse_funddb_history, ValuationClient
 from scripts.collect_valuation import recent_and_recovered
+from scripts.audit_valuation_gaps import analyse_points, industry_gap_values
 
 
 class DeletableKV(MemoryKV):
@@ -24,6 +25,24 @@ def rows(value=12.1234567890123, date='2026-12-04'):
 
 
 class ValuationTests(unittest.TestCase):
+    def test_source_no_data_is_not_zero_and_unknown_errors_are_not_silently_accepted(self):
+        self.assertEqual(industry_gap_values({'code': 9201, 'result': None, 'message': '返回数据为空'}, {}), {})
+        with self.assertRaisesRegex(ValueError, 'incomplete'):
+            industry_gap_values({'code': 403, 'result': None, 'message': 'denied'}, {})
+    def test_readonly_audit_counts_zero_yield_and_distinguishes_explicit_from_absent_native_days(self):
+        meta = {'id': 'TEST ONLY', 'frequency': 'daily', 'count': 2}
+        sessions = {'2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04'}
+        points = [{'date': '2026-12-01', 'value': 0}, {'date': '2026-12-02', 'value': None}, {'date': '2026-12-04', 'value': 2.34567}]
+        result = analyse_points(meta, points, sessions)
+        self.assertEqual(result['valid'], 2)
+        self.assertEqual(result['explicitNulls'], ['2026-12-02'])
+        self.assertEqual(result['absentSessions'], ['2026-12-03'])
+        self.assertEqual(result['recoverable'], [])
+        self.assertEqual(analyse_points(meta, points, sessions | {'2026-12-07'})['trailingUnobservedSessions'], ['2026-12-07'])
+        with self.assertRaisesRegex(ValueError, 'count differs'):
+            analyse_points({**meta, 'count': 3}, points, sessions)
+        with self.assertRaisesRegex(ValueError, 'Duplicate'):
+            analyse_points(meta, points + points[:1], sessions)
     def test_only_original_native_republished_values_repair_old_nulls_without_rewriting_good_history(self):
         kv = MemoryKV(); a = ValuationArchive(kv, '2026-12-05T00:00:00+00:00')
         a.upsert('test', META, rows(10, '2024-01-02') + rows(None, '2024-01-03') + rows(20))

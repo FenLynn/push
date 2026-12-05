@@ -166,3 +166,21 @@ supported 1/5/10-year statistic windows all returned the same 1,688 values,
 2019-04-22–2026-12-04. None of the 162 known missing sessions was republished.
 There is no estimated or other-index repair; future native republications will
 be picked up by routine runs.
+
+## Read-only full PB/yield audit
+
+`python scripts/audit_valuation_gaps.py --report artifacts/valuation-gaps.json`
+reads every published PB/yield series to completion, validates native frequency,
+duplicate dates, exact observation counts and verified trading sessions, then
+rechecks gaps only at the original provider/code/metric. It also distinguishes
+an internal gap from an old source which no longer reaches the current session.
+It never writes KV or creates substitute/estimated values.
+
+The 2026-12-05 audit checked 182 series: 128 industry PB, 14 index PB, 14 index
+yields and 26 intentionally recent CSI yields. Four source histories contain
+internal gaps (livestock PB 131 / yield 84; photovoltaic PB 162 / yield 155),
+with zero original-provider values newly available. Photovoltaic PB's breaks
+were retained without another source re-read as requested. 127 industry PB
+series reach 2026-12-04; sports II 016161 ends 2025-12-30 and the original table
+explicitly returns `9201 / 返回数据为空` for the later period. These absences are
+not zeros and must not be expanded into fake observations.
