@@ -4,7 +4,7 @@ import unittest
 import tempfile
 from core.macro_core_kv import MemoryKV
 from core.valuation_kv import ValuationArchive, KEY, PREFIX, BUDGET_KEY, encode, decode, packed
-from core.valuation_sources import parse_industries, parse_csi_history, parse_funddb_chinext, ValuationClient
+from core.valuation_sources import parse_industries, parse_csi_history, parse_funddb_chinext, parse_funddb_history, ValuationClient
 
 
 class DeletableKV(MemoryKV):
@@ -23,6 +23,32 @@ def rows(value=12.1234567890123, date='2026-12-04'):
 
 
 class ValuationTests(unittest.TestCase):
+    def test_public_pb_and_dividend_are_separate_native_columns_with_zero_yield_retained(self):
+        payload = {'code': '931152.CSI', 'name': 'CS创新药', 'metric': 'xilv', 'series': [
+            {'date': '2019-04-22', 'value': 0}, {'date': '2019-04-23', 'value': .8546},
+            {'date': '2019-04-24', 'value': None}]}
+        sessions = {'2019-04-22', '2019-04-23', '2019-04-24'}
+        objects, data = parse_funddb_history(payload, '931152', 'xilv', sessions)
+        self.assertEqual(objects['931152']['metrics']['dividend_yield']['unit'], '%')
+        self.assertEqual(data[0]['values']['dividend_yield'], 0)
+        self.assertEqual(data[1]['values']['dividend_yield'], .8546)
+        self.assertIn('反向', objects['931152']['definition'])
+        payload['metric'] = 'pb'
+        objects, data = parse_funddb_history(payload, '931152', 'pb', sessions)
+        self.assertEqual(set(objects['931152']['metrics']), {'pb'})
+        self.assertIn('不标成滚动', objects['931152']['definition'])
+        payload['code'] = '399808.SZ'
+        with self.assertRaisesRegex(ValueError, 'identity mismatch'):
+            parse_funddb_history(payload, '931152', 'pb', sessions)
+
+    def test_missing_native_sessions_are_null_gaps_not_estimated_pb_values(self):
+        payload = {'code': '000300.SH', 'name': '沪深300', 'metric': 'pb', 'series': [
+            {'date': '2019-04-22', 'value': 2.12345}, {'date': '2019-04-24', 'value': 2.23456}]}
+        objects, rows = parse_funddb_history(payload, '000300', 'pb', {'2019-04-22', '2019-04-23', '2019-04-24'})
+        self.assertEqual([row['values']['pb'] for row in rows], [2.12345, None, 2.23456])
+        a = ValuationArchive(MemoryKV()); a.upsert('funddb_pb', objects, rows)
+        self.assertEqual(a.manifest['objects']['funddb_pb:000300']['bounds']['2019']['metrics']['pb'], 2)
+
     def test_official_history_peg_is_petttm_not_pe1_or_peg_and_never_fills_dates(self):
         payload = {'code': '200', 'data': [
             {'indexCode': '931152', 'indexNameCn': 'CS创新药', 'tradeDate': date, 'peg': value}

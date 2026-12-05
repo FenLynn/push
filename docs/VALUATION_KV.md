@@ -47,6 +47,31 @@ parsers and existing records remain available for rollback.
 
 ## Storage and update contract
 
+### PB and dividend-yield expansion
+
+`funddb_pb/<code>/pb` and `funddb_yield/<code>/dividend_yield` are separate
+source identities. They never alter the immutable metrics contract of the
+existing ChiNext PE object or splice the provider's values into CSI/Choice.
+Only the unauthenticated public chart's PB/股息率 labels are used; weighting
+details are not disclosed, and dividend yield is not relabelled TTM or CSI D/P1/2.
+Values are archived in the provider's native multiples/percentage units.
+
+Fourteen verified index identities support these metrics. The public provider
+does not list 300地产 (000952), so that identity is not substituted; Choice's
+房地产开发/房地产服务 industries retain their existing independent daily PB.
+Most new histories reach 2016-12-05. Innovative drug and photovoltaic themes
+start 2019-04-22; STAR50 PB starts 2019-12-31 and yield starts 2020-05-07. These
+provider-specific retrospective ranges are not made equal to CSI PETTM ranges.
+Some photovoltaic/animal-husbandry sessions are missing. Independently verified
+session gaps are marked null solely to break chart lines, never interpolated;
+manifest metric counts include only actual finite observations, not null gaps.
+
+The measured complete expansion dry run contains 28 objects in 44 compressed
+parts, 589,081 bytes including metadata, with 46 planned writes (budget and
+manifest included). Routine collection only merges the recent 14-day overlap;
+the existing run/day budgets still apply. Source failures retain old data and
+report a failed collection step rather than silently returning empty history.
+
 `dashboard:valuation:v1` is the manifest. Immutable parts under
 `valuation:history:v1:` are grouped by source and closed year, or source and
 current-year month. Each object is a deterministic gzip/base64 column block.
