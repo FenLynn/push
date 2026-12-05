@@ -123,6 +123,30 @@ class ValuationArchive:
         self.manifest['sources'][source] = {'checkedAt': self.now, 'lastSuccessAt': old.get('lastSuccessAt') if error else self.now,
             'status': 'retained' if error else 'ok', 'error': str(error)[:180] if error else None}
 
+    def null_dates(self, source, code, metric, before):
+        """Read only periods with recorded nulls; never rescan frozen good years.
+
+        Bounds distinguish real observations from explicit session gap markers.
+        This is a repair candidate list, not permission to synthesize a value.
+        """
+        dt.date.fromisoformat(before)
+        meta = self.manifest['objects'].get(source + ':' + code)
+        if not meta:
+            return set()
+        if metric not in meta['metrics']:
+            raise ValueError('Unknown gap metric for valuation source/object')
+        missing = set()
+        for period, bounds in meta.get('bounds', {}).items():
+            if bounds['first'] >= before or bounds['metrics'].get(metric, 0) >= bounds['count']:
+                continue
+            part = self.part(source, period)
+            if code not in part['objects']:
+                raise ValueError('Valuation gap part missing object; previous archive retained')
+            body = decode(part['objects'][code])
+            missing.update(date for date, value in zip(body['dates'], body['columns'][metric])
+                           if date < before and value is None)
+        return missing
+
     def save_staging(self, directory):
         """Temporary CI retry cache, never a second public data backend."""
         path = Path(directory) / 'valuation-pending.json.gz'

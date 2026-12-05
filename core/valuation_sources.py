@@ -304,6 +304,7 @@ class ValuationClient:
         payload = self.get(FUNDDB_HISTORY, params={'code': code + '.' + suffix, 'name': label,
             'metric': metric, 'years2': 10}).json()
         objects, rows = parse_funddb_history(payload, code, metric, trading_dates)
-        if len(trading_dates) > 2000 and len(rows) < 1000:
+        field = 'pb' if metric == 'pb' else 'dividend_yield'
+        if len(trading_dates) > 2000 and sum(row['values'][field] is not None for row in rows) < 1000:
             raise ValueError('Public index decade history unexpectedly short; prior data retained')
         return objects, rows

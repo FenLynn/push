@@ -13,6 +13,17 @@ from core.market_native_recovery import MarketNativeClient, INDEX_VALUATIONS
 from core.macro_core_kv import MemoryKV
 
 
+def recent_and_recovered(rows, start, gaps, metric):
+    """Only an exact same-source native observation can repair an old null.
+
+    Good historical values stay frozen, even when the provider's latest decade
+    response contains revised old values. Full revision review needs --backfill.
+    """
+    repaired = [row for row in rows if row['date'] < start and row['date'] in gaps
+                and row['values'].get(metric) is not None]
+    return [row for row in rows if row['date'] >= start] + repaired, len(repaired)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--dry-run', action='store_true')
@@ -84,26 +95,34 @@ def main():
             except Exception as exc:
                 archive.source_status('funddb_daily', exc); errors['funddb_daily'] = str(exc)[:200]
     if args.source in ('all', 'funddb'):
-        tasks = [(source, metric, code, history_start(source, code))
-            for source, metric in [('funddb_pb', 'pb'), ('funddb_yield', 'xilv')] for code in FUNDDB_CODES]
+        tasks = []
+        for source, metric in [('funddb_pb', 'pb'), ('funddb_yield', 'xilv')]:
+            for code in FUNDDB_CODES:
+                start = history_start(source, code)
+                field = 'pb' if metric == 'pb' else 'dividend_yield'
+                gaps = archive.null_dates(source, code, field, start)
+                tasks.append((source, metric, code, start, gaps))
         try:
-            sessions = client.trading_dates(min(task[3] for task in tasks), today)
+            sessions = client.trading_dates(min(min([start, *gaps]) for _, _, _, start, gaps in tasks), today)
         except Exception as exc:
             sessions = None
-            for source, _, code, _ in tasks:
+            for source, _, code, _, _ in tasks:
                 key = source + '_' + code; archive.source_status(key, exc); errors[key] = str(exc)[:200]
         if sessions:
-            for source, metric, code, start in tasks:
+            for source, metric, code, start, gaps in tasks:
                 key = source + '_' + code
                 try:
                     time.sleep(.4)
                     objects, rows = client.funddb_history(code, metric, sessions)
-                    rows = [row for row in rows if row['date'] >= start]
+                    rows, recovered = recent_and_recovered(rows, start, gaps,
+                        'pb' if metric == 'pb' else 'dividend_yield')
                     if not rows:
                         raise ValueError('Public index recent PB/dividend history unavailable')
                     archive.upsert(source, objects, rows); archive.source_status(key)
                     print(json.dumps({'source': source, 'code': code, 'rows': len(rows),
-                        'first': rows[0]['date'], 'last': rows[-1]['date']}), flush=True)
+                        'first': min(row['date'] for row in rows), 'last': max(row['date'] for row in rows),
+                        'historicalGapsRechecked': len(gaps), 'historicalGapsRecovered': recovered,
+                        'historicalGapsRemaining': len(gaps) - recovered}), flush=True)
                 except Exception as exc:
                     archive.source_status(key, exc); errors[key] = str(exc)[:200]
     if args.source in ('all', 'industries'):

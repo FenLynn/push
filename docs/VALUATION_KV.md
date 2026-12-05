@@ -146,3 +146,23 @@ Source endpoints:
 - https://www.csindex.com.cn/zh-CN/indices/index-detail/931152
 - https://funddb.cn/tools/index-valuation
 - https://ai2.jiucaishuo.com/api/index-valuation/history
+## Historical null repair, without replacement series
+
+The normal FundDB PB/yield fetch already returns a native full-history response.
+Routine runs now compare it with recorded older null dates as well as the recent
+14-day overlap. Only periods whose bounds record missing values are read from
+KV. A same-source, same-code, same-metric finite value can replace an old null;
+an untracked historical day or a revision to a known historical value does not
+enter this targeted repair path. No extra provider request or second archive is
+created. Good closed periods stay immutable and unchanged periods cost no part
+writes. Full revision review remains an explicit `--backfill` operation.
+
+Collection logs include `historicalGapsRechecked`, `historicalGapsRecovered` and
+`historicalGapsRemaining`. Decade sufficiency counts native non-null values, not
+inserted null session markers. The run/day write budgets remain unchanged.
+
+On 2026-12-05 the original 931151.CSI PB endpoint and the provider website's
+supported 1/5/10-year statistic windows all returned the same 1,688 values,
+2019-04-22–2026-12-04. None of the 162 known missing sessions was republished.
+There is no estimated or other-index repair; future native republications will
+be picked up by routine runs.

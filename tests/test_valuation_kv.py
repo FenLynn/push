@@ -5,6 +5,7 @@ import tempfile
 from core.macro_core_kv import MemoryKV
 from core.valuation_kv import ValuationArchive, KEY, PREFIX, BUDGET_KEY, encode, decode, packed
 from core.valuation_sources import parse_industries, parse_csi_history, parse_funddb_chinext, parse_funddb_history, ValuationClient
+from scripts.collect_valuation import recent_and_recovered
 
 
 class DeletableKV(MemoryKV):
@@ -23,6 +24,58 @@ def rows(value=12.1234567890123, date='2026-12-04'):
 
 
 class ValuationTests(unittest.TestCase):
+    def test_only_original_native_republished_values_repair_old_nulls_without_rewriting_good_history(self):
+        kv = MemoryKV(); a = ValuationArchive(kv, '2026-12-05T00:00:00+00:00')
+        a.upsert('test', META, rows(10, '2024-01-02') + rows(None, '2024-01-03') + rows(20))
+        a.publish()
+        b = ValuationArchive(kv, '2026-12-05T01:00:00+00:00')
+        gaps = b.null_dates('test', 'a1', 'pe_ttm', '2026-11-20')
+        self.assertEqual(gaps, {'2024-01-03'})
+        self.assertEqual(b.null_dates('other_source', 'a1', 'pe_ttm', '2026-11-20'), set())
+        with self.assertRaisesRegex(ValueError, 'Unknown gap metric'):
+            b.null_dates('test', 'a1', 'wrong_metric', '2026-11-20')
+        # A missing source day remains null; a revision to a good old value is
+        # NOT accepted by the targeted repair path, nor is an untracked day.
+        incoming = rows(999, '2024-01-02') + rows(None, '2024-01-03') + rows(33, '2024-01-04') + rows(20)
+        chosen, recovered = recent_and_recovered(incoming, '2026-11-20', gaps, 'pe_ttm')
+        self.assertEqual(recovered, 0); self.assertEqual(chosen, rows(20))
+        b.upsert('test', META, chosen)
+        self.assertEqual(b.publish()['partWrites'], 0)
+        c = ValuationArchive(kv, '2026-12-05T02:00:00+00:00')
+        chosen, recovered = recent_and_recovered(rows(11.23456789, '2024-01-03') + rows(20), '2026-11-20', gaps, 'pe_ttm')
+        self.assertEqual(recovered, 1)
+        c.upsert('test', META, chosen); self.assertEqual(c.publish()['partWrites'], 1)
+        body = decode(c.part('test', '2024')['objects']['a1'])
+        self.assertEqual(body['columns']['pe_ttm'], [10, 11.23456789])
+        self.assertEqual(body['revisions'][0]['before']['pe_ttm'], None)
+        self.assertEqual(c.null_dates('test', 'a1', 'pe_ttm', '2026-11-20'), set())
+
+    def test_gap_lookup_reads_only_gap_periods_and_never_treats_zero_as_missing(self):
+        class CountingKV(MemoryKV):
+            def get(self, key):
+                self.reads.append(key); return super().get(key)
+        kv = CountingKV(); kv.reads = []
+        a = ValuationArchive(kv, '2026-12-05T00:00:00+00:00')
+        a.upsert('test', META, rows(0, '2023-01-03') + rows(None, '2024-01-03') + rows(20))
+        a.publish(); b = ValuationArchive(kv, '2026-12-05T01:00:00+00:00'); kv.reads = []
+        self.assertEqual(b.null_dates('test', 'a1', 'pe_ttm', '2026-11-20'), {'2024-01-03'})
+        self.assertEqual(kv.reads, [b.manifest['parts']['test:2024']['key']])
+        body = b.part('test', '2024'); body['objects'].pop('a1')
+        with self.assertRaisesRegex(ValueError, 'missing object'):
+            b.null_dates('test', 'a1', 'pe_ttm', '2026-11-20')
+
+    def test_decade_sufficiency_counts_real_values_not_null_session_markers(self):
+        class FakeResponse:
+            def json(self):
+                return {'code': '000300.SH', 'name': '沪深300', 'metric': 'pb', 'series': [
+                    {'date': '2016-12-05', 'value': 1.5}, {'date': '2026-12-04', 'value': 2.5}]}
+        class FakeClient(ValuationClient):
+            def get(self, *args, **kwargs):
+                return FakeResponse()
+        sessions = {(dt.date(2016, 12, 5) + dt.timedelta(days=i)).isoformat() for i in range(3653)}
+        with self.assertRaisesRegex(ValueError, 'unexpectedly short'):
+            FakeClient().funddb_history('000300', 'pb', sessions)
+
     def test_public_pb_and_dividend_are_separate_native_columns_with_zero_yield_retained(self):
         payload = {'code': '931152.CSI', 'name': 'CS创新药', 'metric': 'xilv', 'series': [
             {'date': '2019-04-22', 'value': 0}, {'date': '2019-04-23', 'value': .8546},
