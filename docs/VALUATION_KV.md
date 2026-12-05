@@ -59,6 +59,27 @@ budget reset, reusing the same single-writer workflow/cache. Existing full
 finance dispatches can still refresh recent values; unchanged history adds no
 new snapshot. Scheduling is not an assertion that a source publishes every day.
 
+## Recovery and limits verified 2026-12-05
+
+The new GitHub cron had no actual run after 08:05, although it was active.
+Do not report a configured schedule as a verified execution. A valuation-only
+manual dispatch restored the archive successfully at 09:37 Beijing. This proved
+the prior day's write limit had reset; the failure was not a full storage volume.
+
+The daily workflow now also follows the trusted main-branch `Module: Morning
+Push` run created during 00:00–00:59 UTC, dispatched by the existing central
+scheduler. Only successful same-repository main runs qualify. GitHub cron stays
+as an independent fallback, and all paths share the same serialized writer.
+
+Writes are planned before staging. Defaults are 100 KV writes per run and 150
+reserved valuation writes per UTC day. One fixed KV budget key records the
+reservation, counting itself, new parts and manifest updates. It is conservative
+after failures; a retry reuses verified existing immutable parts. Exceeding a
+budget defers publication and preserves retry staging and the old manifest.
+This is an estimate/reservation for this valuation collector, NOT an account-wide
+remaining-quota counter; other account workloads can still exhaust Cloudflare's
+free allowance. No paid upgrade, D1 or deployment CLI is used.
+
 ## Checks
 
 `python -m unittest discover -s tests -p test_valuation_kv.py`

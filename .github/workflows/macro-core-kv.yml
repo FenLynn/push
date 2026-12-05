@@ -84,7 +84,7 @@ jobs:
       - name: Compact native daily valuations and bounded recent increments (KV only)
         id: valuations
         continue-on-error: true
-        run: python scripts/collect_valuation.py --staging-dir artifacts/macro-history-staging/valuation --report artifacts/valuation-coverage.json
+        run: python scripts/collect_valuation.py --write-budget 100 --daily-write-budget 150 --staging-dir artifacts/macro-history-staging/valuation --report artifacts/valuation-coverage.json
       - name: Restore complete hog weekly history first (KV only)
         if: inputs.source != 'valuation'
         run: python scripts/collect_macro_core.py --source pig --backfill --report artifacts/macro-pig-history.json

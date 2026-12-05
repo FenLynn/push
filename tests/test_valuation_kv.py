@@ -3,7 +3,7 @@ import json
 import unittest
 import tempfile
 from core.macro_core_kv import MemoryKV
-from core.valuation_kv import ValuationArchive, KEY, PREFIX, encode, decode, packed
+from core.valuation_kv import ValuationArchive, KEY, PREFIX, BUDGET_KEY, encode, decode, packed
 from core.valuation_sources import parse_industries
 
 
@@ -23,6 +23,26 @@ def rows(value=12.1234567890123, date='2026-12-04'):
 
 
 class ValuationTests(unittest.TestCase):
+    def test_run_budget_is_checked_before_any_write_and_old_manifest_is_not_touched(self):
+        kv = MemoryKV(); a = ValuationArchive(kv)
+        a.upsert('test', META, rows(date='2017-01-03') + rows())
+        with self.assertRaisesRegex(RuntimeError, 'write budget deferred'):
+            a.publish(write_budget=3)
+        self.assertEqual(kv.values, {})
+
+    def test_daily_budget_persists_across_runs_resets_at_utc_day_and_counts_metadata(self):
+        kv = MemoryKV(); a = ValuationArchive(kv, '2026-12-05T00:01:00+00:00')
+        a.upsert('test', META, rows(date='2017-01-03') + rows()); result = a.publish(daily_write_budget=4)
+        self.assertEqual(result['writeBudget']['reservedThisRun'], 4)
+        previous = dict(kv.values)
+        b = ValuationArchive(kv, '2026-12-05T12:00:00+00:00')
+        with self.assertRaisesRegex(RuntimeError, 'daily remaining 0'):
+            b.publish(daily_write_budget=4)
+        self.assertEqual(kv.values, previous)
+        c = ValuationArchive(kv, '2026-12-06T00:01:00+00:00'); c.publish(daily_write_budget=4)
+        self.assertEqual(json.loads(kv.values[BUDGET_KEY])['reservedWrites'], 2)
+        self.assertEqual(json.loads(kv.values[BUDGET_KEY])['date'], '2026-12-06')
+
     def test_temporary_retry_cache_and_partial_immutable_reuse_do_not_repeat_full_history_writes(self):
         class QuotaKV(MemoryKV):
             quota = False

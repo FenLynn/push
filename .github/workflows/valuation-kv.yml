@@ -4,8 +4,19 @@ on:
     # 08:05 Beijing, shortly after the free daily KV operation budget resets.
     - cron: '5 0 * * *'
   workflow_dispatch:
+  workflow_run:
+    # The existing central scheduler reliably dispatches Morning Push at 08:00.
+    # Chain its completed run; keep cron as an independent fallback, not a promise.
+    workflows: ["Module: Morning Push"]
+    types: [completed]
+    branches: [main]
 jobs:
   valuation:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       contains(github.event.workflow_run.created_at, 'T00:'))
     uses: ./.github/workflows/macro-core-kv.yml
     with:
       source: valuation

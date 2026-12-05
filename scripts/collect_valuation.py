@@ -19,6 +19,8 @@ def main():
     parser.add_argument('--backfill', action='store_true')
     parser.add_argument('--report')
     parser.add_argument('--staging-dir')
+    parser.add_argument('--write-budget', type=int, default=100)
+    parser.add_argument('--daily-write-budget', type=int, default=150)
     parser.add_argument('--source', choices=['all', 'industries', 'csi', 'legu'], default='all')
     args = parser.parse_args()
     if args.dry_run:
@@ -93,7 +95,7 @@ def main():
             archive.source_status('legu_sh000001', exc); errors['legu_sh000001'] = str(exc)[:200]
     staging = archive.save_staging(args.staging_dir) if args.staging_dir else None
     try:
-        result = archive.publish()
+        result = archive.publish(write_budget=args.write_budget, daily_write_budget=args.daily_write_budget)
         if staging:
             staging.unlink(missing_ok=True)
     except Exception as exc:

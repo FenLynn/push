@@ -18,6 +18,7 @@ from pathlib import Path
 KEY = 'dashboard:valuation:v1'
 PREFIX = 'valuation:history:v1:'
 FORMAT = 'valuation-columnar-gzip-v1'
+BUDGET_KEY = 'valuation:write-budget:v1'
 
 
 def packed(value):
@@ -198,7 +199,9 @@ class ValuationArchive:
                 self.parts.pop(identity, None)
                 self.manifest['retired'].append({'key': ref['key'], 'retiredAt': self.now})
 
-    def publish(self):
+    def publish(self, write_budget=100, daily_write_budget=150):
+        if not 1 <= write_budget <= 1000 or not 1 <= daily_write_budget <= 1000:
+            raise ValueError('Valuation write budgets must be between 1 and 1000')
         self.compact_closed_years()
         pending = {}
         for identity, part in self.parts.items():
@@ -214,7 +217,10 @@ class ValuationArchive:
             self.manifest['parts'][identity] = {'key': key, 'hash': checksum, 'source': part['source'], 'period': part['period'], 'bytes': len(serialized.encode())}
             if old:
                 self.manifest['retired'].append({'key': old['key'], 'retiredAt': self.now})
-        reused = 0
+        current = self.read(KEY)
+        if (current or {}).get('revision') != self.original.get('revision'):
+            raise RuntimeError('Concurrent valuation writer; previous manifest retained')
+        reused, missing = 0, {}
         for key, value in pending.items():
             # A prior quota/network interruption can leave an immutable part
             # staged without publishing the manifest. Reuse that exact hash.
@@ -224,14 +230,29 @@ class ValuationArchive:
                     raise ValueError('Existing immutable valuation part is corrupt')
                 reused += 1
                 continue
+            missing[key] = value
+        live = {v['key'] for v in self.manifest['parts'].values()}
+        cutoff = (dt.datetime.fromisoformat(self.now) - dt.timedelta(days=7)).isoformat(timespec='seconds')
+        has_garbage = any(r['retiredAt'] < cutoff and r['key'] not in live for r in self.manifest['retired'])
+        # Includes this reservation key and the final manifest; reserve a second
+        # manifest update only if eligible cleanup exists. One serialized writer
+        # owns this small UTC-day ledger. This is NOT the account's global quota.
+        planned_writes = len(missing) + 2 + int(has_garbage)
+        day = dt.datetime.fromisoformat(self.now).astimezone(dt.timezone.utc).date().isoformat()
+        ledger = self.read(BUDGET_KEY) or {}
+        used = ledger.get('reservedWrites', 0) if ledger.get('date') == day else 0
+        if isinstance(used, bool) or not isinstance(used, int) or used < 0:
+            raise ValueError('Invalid valuation write-budget ledger')
+        if planned_writes > write_budget or used + planned_writes > daily_write_budget:
+            raise RuntimeError(f'Valuation write budget deferred: need {planned_writes}, run limit {write_budget}, daily remaining {max(0, daily_write_budget - used)}; previous archive retained')
+        result = self.kv.put(BUDGET_KEY, packed({'version': 1, 'date': day, 'reservedWrites': used + planned_writes, 'updatedAt': self.now}))
+        if not result.get('success'):
+            raise RuntimeError('Valuation write-budget reservation failed: ' + str(result.get('error', 'unknown')))
+        for key, value in missing.items():
             result = self.kv.put(key, value)
             if not result.get('success'):
                 raise RuntimeError('Valuation part staging failed; manifest not replaced: ' + str(result.get('error', 'unknown')))
-        current = self.read(KEY)
-        if (current or {}).get('revision') != self.original.get('revision'):
-            raise RuntimeError('Concurrent valuation writer; previous manifest retained')
         self.manifest['generatedAt'] = self.now
-        live = {v['key'] for v in self.manifest['parts'].values()}
         self.manifest['retired'] = list({r['key']: r for r in self.manifest['retired'] if r['key'] not in live}.values())
         self.manifest['revision'] = digest({k: v for k, v in self.manifest.items() if k not in ('revision', 'generatedAt')})
         result = self.kv.put(KEY, packed(self.manifest))
@@ -251,4 +272,5 @@ class ValuationArchive:
             self.kv.put(KEY, packed(self.manifest))
         return {'storage': 'kv', 'changedRows': self.changed, 'partWrites': len(pending) - reused, 'reusedParts': reused,
             'objects': len(self.manifest['objects']), 'activeBytes': sum(v['bytes'] for v in self.manifest['parts'].values()) + len(packed(self.manifest).encode()),
-            'retiredParts': len(self.manifest['retired']), 'deletedParts': len(removed)}
+            'retiredParts': len(self.manifest['retired']), 'deletedParts': len(removed),
+            'writeBudget': {'runLimit': write_budget, 'dailyLimit': daily_write_budget, 'reservedThisRun': planned_writes, 'reservedToday': used + planned_writes}}
