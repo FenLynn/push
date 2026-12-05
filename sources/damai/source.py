@@ -11,6 +11,9 @@ from core.config import config
 from sources.base import BaseSource
 from core.d1_client import D1Client
 from core.dashboard_snapshot import export_dashboard_snapshot
+from core.dashboard_snapshot import load_dashboard_snapshot
+from sources.damai.catalog import BJT, event_time, parse_showstart_page
+from datetime import datetime, timedelta, timezone
 
 class DamaiSource(BaseSource):
     """
@@ -43,9 +46,11 @@ class DamaiSource(BaseSource):
         self.template_engine = TemplateEngine()
         self._snapshot_events = []
         self._snapshot_fetch_succeeded = False
+        self._snapshot_city_success = set()
+        self.snapshot_only = bool(kwargs.get('snapshot_only'))
         self.root_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        self.d1 = D1Client()
-        if self.d1.enabled:
+        self.d1 = None if self.snapshot_only else D1Client()
+        if self.d1 and self.d1.enabled:
             # Ensure KV table exists
             self.d1.ensure_table('sys_kv', """
                 CREATE TABLE sys_kv (
@@ -190,6 +195,12 @@ class DamaiSource(BaseSource):
             if resp.status_code != 200:
                 return []
 
+            parsed_events, recognized = parse_showstart_page(resp.text, city_name)
+            if recognized:
+                self._snapshot_fetch_succeeded = True
+                self._snapshot_city_success.add(city_name)
+                return parsed_events
+
             # 1. Extract Nuxt Data hydration block
             start_marker = 'window.__NUXT__='
             start_idx = resp.text.find(start_marker)
@@ -218,6 +229,7 @@ class DamaiSource(BaseSource):
                 
                 mapping = dict(zip(params_list, args_values))
                 self._snapshot_fetch_succeeded = True
+                self._snapshot_city_success.add(city_name)
             except Exception as pe:
                 self.logger.warning(f"Failed to parse hydration for {city_name} P{page}: {pe}")
                 return []
@@ -279,7 +291,7 @@ class DamaiSource(BaseSource):
             
         return events
 
-    def _process_city(self, city_key, city_code):
+    def _process_city(self, city_key, city_code, snapshot_only=False):
         """Process multiple pages for a city"""
         city_name = self.city_name_map.get(city_key, city_key.capitalize())
         
@@ -304,19 +316,18 @@ class DamaiSource(BaseSource):
         
         # 2. Sort
         def parse_time(t_str):
-            try:
-                return time.strptime(t_str, "%Y/%m/%d %H:%M")
-            except:
-                return time.localtime()
+            return event_time(t_str)
+        unique_events = [event for event in unique_events if parse_time(event['raw_time'])]
         unique_events.sort(key=lambda x: parse_time(x['raw_time']))
         
         # 3. Filter Past & Incremental
-        now_ts = time.time()
-        today_str = time.strftime("%Y/%m/%d")
+        now = datetime.now(BJT)
+        today_str = now.strftime('%Y/%m/%d')
+        cutoff = now.replace(hour=0, minute=0, second=0, microsecond=0)
         incremental_events = []
         
         # Load local seen IDs
-        history = self._load_seen_ids()
+        history = {} if snapshot_only else self._load_seen_ids()
         city_history = history.get(city_code, {})
         
         # Migration & Cleanup: Handle old list-based format and remove expired items
@@ -343,8 +354,7 @@ class DamaiSource(BaseSource):
                  continue
                  
              try:
-                 ts = time.mktime(parse_time(e['raw_time']))
-                 if ts >= now_ts - 86400: # Include today
+                 if parse_time(e['raw_time']) >= cutoff:
                      incremental_events.append(e)
                      # Track this new event with its date
                      city_seen_dict[eid] = show_date
@@ -357,10 +367,10 @@ class DamaiSource(BaseSource):
         incremental_ids = {event['link'].split('/')[-1] for event in incremental_events}
         for event in unique_events:
             try:
-                event_ts = time.mktime(parse_time(event['raw_time']))
+                event_ts = parse_time(event['raw_time'])
             except Exception:
-                event_ts = now_ts
-            if event_ts < now_ts - 86400:
+                continue
+            if not event_ts or event_ts < cutoff:
                 continue
             event_id = event['link'].split('/')[-1]
             self._snapshot_events.append({
@@ -372,14 +382,67 @@ class DamaiSource(BaseSource):
                 'price': event.get('price', ''),
                 'link': event.get('link', ''),
                 'image': event.get('img', ''),
-                'isNew': event_id in incremental_ids,
+                'isNew': not snapshot_only and event_id in incremental_ids,
+                'startsAt': event_ts.isoformat(),
             })
         
         # Update history (Save the cleaned and updated dict)
         history[city_code] = city_seen_dict
-        self._save_seen_ids(history)
+        if not snapshot_only:
+            self._save_seen_ids(history)
 
         return incremental_events
+
+    def _build_snapshot(self):
+        previous = load_dashboard_snapshot('damai') or {}
+        payload = previous.get('payload') or {}
+        previous_status = payload.get('sourceStatus') or {}
+        now = datetime.now(timezone.utc)
+        stamp = now.strftime('%Y-%m-%dT%H:%M:%SZ')
+        cutoff = now.astimezone(BJT).replace(hour=0, minute=0, second=0, microsecond=0)
+        events, statuses = [], {}
+        for city_key, city_code in self.cities_config.items():
+            city = self.city_name_map.get(city_key, city_key.capitalize())
+            fresh = city in self._snapshot_city_success
+            old_status = previous_status.get(city) or {}
+            updated_at = stamp if fresh else str(old_status.get('updatedAt') or previous.get('generatedAt') or '')
+            try:
+                cache_valid = now - datetime.fromisoformat(updated_at.replace('Z', '+00:00')).astimezone(timezone.utc) <= timedelta(days=3)
+            except (ValueError, TypeError):
+                cache_valid = False
+            items = self._snapshot_events if fresh else (payload.get('events') or []) if cache_valid else []
+            city_items = []
+            for event in items:
+                start = event_time(event.get('time'))
+                if event.get('city') != city or not start or start < cutoff:
+                    continue
+                city_items.append({**event, 'startsAt': start.isoformat(), 'source': 'showstart',
+                                   'updatedAt': updated_at, 'state': 'fresh' if fresh else 'cached'})
+            events.extend(sorted(city_items, key=lambda item: item['startsAt'])[:40])
+            statuses[city] = {
+                'source': 'showstart', 'sourceLabel': '秀动',
+                'sourceUrl': f'https://www.showstart.com/event/list?cityCode={city_code}',
+                'state': 'fresh' if fresh else 'cached' if cache_valid and city_items else 'unavailable',
+                'updatedAt': updated_at if fresh or city_items else '', 'attemptedAt': stamp,
+            }
+        events.sort(key=lambda item: (item['startsAt'], item['city'], item['title']))
+        return {
+            'schemaVersion': 2, 'source': 'showstart', 'sourceLabel': '秀动',
+            'sourceUrl': 'https://www.showstart.com/event/list',
+            'sourceStatus': statuses, 'coverage': '已配置城市，每城最多 3 页',
+            'events': events[:80],
+            'summary': {'total': min(len(events), 80),
+                        'newCount': sum(1 for event in events[:80] if event.get('isNew')),
+                        'cities': {city: sum(1 for event in events[:80] if event['city'] == city) for city in statuses}},
+        }
+
+    def collect_snapshot(self):
+        """Snapshot refresh does not send notifications or mark events as delivered."""
+        self._snapshot_events = []
+        self._snapshot_city_success = set()
+        for city_key, city_code in self.cities_config.items():
+            self._process_city(city_key, city_code, snapshot_only=True)
+        return self._build_snapshot()
 
     def run(self):
         final_results = []
@@ -393,24 +456,7 @@ class DamaiSource(BaseSource):
             if msgs_or_events:
                 all_incremental_events.extend(msgs_or_events)
 
-        if self._snapshot_fetch_succeeded:
-            events = sorted(
-                self._snapshot_events,
-                key=lambda item: (item.get('time', ''), item.get('city', ''), item.get('title', ''))
-            )[:80]
-            city_counts = {}
-            for event in events:
-                city = event.get('city') or '其他'
-                city_counts[city] = city_counts.get(city, 0) + 1
-            export_dashboard_snapshot('damai', {
-                'source': 'showstart',
-                'events': events,
-                'summary': {
-                    'total': len(events),
-                    'newCount': sum(1 for event in events if event.get('isNew')),
-                    'cities': city_counts,
-                },
-            })
+        export_dashboard_snapshot('damai', self._build_snapshot())
 
         if not all_incremental_events:
             return [self._create_empty_msg()]

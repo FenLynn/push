@@ -2,6 +2,11 @@ name: "Module: Life & Movie"
 
 on:
   workflow_dispatch:
+    inputs:
+      snapshot_only:
+        description: Refresh dashboard data without sending notifications
+        type: boolean
+        default: false
 
 jobs:
   run:
@@ -30,4 +35,8 @@ jobs:
         run: pip install -r requirements.txt
         
       - name: Run Life
+        if: ${{ !inputs.snapshot_only }}
         run: python main.py gen life --force
+      - name: Refresh dashboard snapshot only
+        if: ${{ inputs.snapshot_only }}
+        run: python scripts/refresh_life_snapshots.py --module life --publish

@@ -2,17 +2,12 @@
 import datetime as dt
 import json
 import re
-import sys, os, time
-import pandas as pd
-import akshare as ak
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+import time
 from sources.base import BaseSource
 from core import Message, ContentType
 from core.template import TemplateEngine
 from core.dashboard_snapshot import export_dashboard_snapshot, load_dashboard_snapshot
-sys.path.append(os.path.join(os.path.dirname(__file__), '../..'))
-from core.legacy import *
-from core.utils.lib import *
+from sources.life.catalog import LIFE_FIELDS, source_info, parse_book_page, parse_movie_chart, public_url, box_in_yi
 
 class LifeSource(BaseSource):
     """娱乐数据源 (电影/电视剧/综艺)"""
@@ -22,25 +17,9 @@ class LifeSource(BaseSource):
         self.template = TemplateEngine()
     
     def run(self) -> Message:
-        data, source_status = self._reuse_recent_snapshot(self._get_combined_data())
-        export_dashboard_snapshot('life', {
-            'boxReal': data.get('box_real', []),
-            'boxYear': data.get('box_year', []),
-            'tvList': data.get('tv_list', []),
-            'showList': data.get('show_list', []),
-            'doubanList': data.get('douban_list', []),
-            'doubanHighRate': data.get('douban_high_rate', []),
-            'bookList': data.get('book_list', []),
-            'sourceStatus': source_status,
-            'summary': {
-                'boxRealCount': len(data.get('box_real', []) or []),
-                'boxYearCount': len(data.get('box_year', []) or []),
-                'tvCount': len(data.get('tv_list', []) or []),
-                'showCount': len(data.get('show_list', []) or []),
-                'movieCount': len(data.get('douban_list', []) or []),
-                'bookCount': len(data.get('book_list', []) or []),
-            },
-        })
+        payload = self.collect_snapshot()
+        export_dashboard_snapshot('life', payload)
+        data = {local: payload.get(remote, []) for local, remote in LIFE_FIELDS.items()}
         
         # Render HTML
         html = self.template.render('life.html', {
@@ -64,42 +43,47 @@ class LifeSource(BaseSource):
             type=ContentType.HTML, 
             tags=['life', 'movie', self.topic]
         )
+
+    def collect_snapshot(self):
+        """Collect once; the normal push job and snapshot-only verification share it."""
+        data, source_status = self._reuse_recent_snapshot(self._get_combined_data())
+        payload = {remote: data.get(local, []) for local, remote in LIFE_FIELDS.items()}
+        payload.update({
+            'schemaVersion': 2,
+            'sourceStatus': source_status,
+            'summary': {f'{key}Count': len(items) for key, items in payload.items() if isinstance(items, list)},
+        })
+        return payload
     
     def _reuse_recent_snapshot(self, data):
         """Keep the last good list when a daily upstream briefly fails."""
-        field_map = {
-            'box_real': 'boxReal',
-            'box_year': 'boxYear',
-            'tv_list': 'tvList',
-            'show_list': 'showList',
-            'douban_list': 'doubanList',
-            'douban_high_rate': 'doubanHighRate',
-            'book_list': 'bookList',
-        }
         previous = load_dashboard_snapshot('life') or {}
         previous_payload = previous.get('payload') if isinstance(previous.get('payload'), dict) else {}
         previous_status = previous_payload.get('sourceStatus') if isinstance(previous_payload.get('sourceStatus'), dict) else {}
         previous_generated_at = str(previous.get('generatedAt') or '')
-        age_days = self._snapshot_age_days(previous_generated_at)
+        now = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
         status = {}
 
-        for local_key, snapshot_key in field_map.items():
+        for local_key, snapshot_key in LIFE_FIELDS.items():
             current_items = data.get(local_key) if isinstance(data.get(local_key), list) else []
             if current_items:
-                status[snapshot_key] = {'state': 'fresh', 'updatedAt': ''}
+                status[snapshot_key] = {**source_info(snapshot_key, current_items), 'state': 'fresh', 'updatedAt': now, 'attemptedAt': now}
                 continue
 
             previous_items = previous_payload.get(snapshot_key)
-            max_age_days = 14 if snapshot_key == 'boxYear' else 3
-            if isinstance(previous_items, list) and previous_items and age_days <= max_age_days:
+            last_status = previous_status.get(snapshot_key) if isinstance(previous_status.get(snapshot_key), dict) else {}
+            # Age the actual successful fetch, never the most recent republished envelope.
+            updated_at = str(last_status.get('updatedAt') or previous_generated_at)
+            max_age_days = 14 if snapshot_key in ('boxYear', 'bookMonthly') else 3
+            if isinstance(previous_items, list) and previous_items and self._snapshot_age_days(updated_at) <= max_age_days:
                 data[local_key] = previous_items
-                last_status = previous_status.get(snapshot_key) if isinstance(previous_status.get(snapshot_key), dict) else {}
                 status[snapshot_key] = {
-                    'state': 'cached',
-                    'updatedAt': str(last_status.get('updatedAt') or previous_generated_at),
+                    **source_info(snapshot_key, previous_items), **last_status,
+                    'state': 'cached', 'updatedAt': updated_at, 'attemptedAt': now,
                 }
             else:
-                status[snapshot_key] = {'state': 'unavailable', 'updatedAt': ''}
+                data[local_key] = []
+                status[snapshot_key] = {**source_info(snapshot_key, []), 'state': 'unavailable', 'updatedAt': '', 'attemptedAt': now}
         return data, status
 
     @staticmethod
@@ -119,7 +103,10 @@ class LifeSource(BaseSource):
             'show_list': self._get_show_hot(),
             'douban_list': self._get_douban_hot(),
             'douban_high_rate': self._get_douban_high_rate(),
-            'book_list': self._get_douban_book()
+            'book_list': self._get_douban_book(),
+            'movie_new': self._get_catalog_page('movie_new', 'https://movie.douban.com/chart'),
+            'book_monthly': self._get_catalog_page('book_monthly', 'https://book.douban.com/chart'),
+            'book_new': self._get_catalog_page('book_new', 'https://book.douban.com/latest'),
         }
     
     def _get_movie_realtime(self):
@@ -128,6 +115,7 @@ class LifeSource(BaseSource):
         if public_items:
             return public_items
         try:
+            import akshare as ak
             df = ak.movie_boxoffice_realtime()
             df = df.head(10)
             res = []
@@ -137,12 +125,12 @@ class LifeSource(BaseSource):
                     'box': f"{int(float(row['实时票房']))}", # 万
                     'share': str(row['票房占比']).replace('%', ''),
                     'total': f"{round(float(row['累计票房'])/10000, 2)}", # 亿
-                    'days': row['上映天数']
+                    'days': row['上映天数'], 'source': 'endata',
                 })
-            return res or self._get_douban_collection('movie_showing', 'https://m.douban.com/movie/')
+            return res
         except Exception as e:
             print(f"[Life] Movie Realtime Error: {e}")
-            return self._get_douban_collection('movie_showing', 'https://m.douban.com/movie/')
+            return []  # A film recommendation list is not a box-office ranking.
 
     def _get_public_movie_daily(self):
         """Read the public nationwide daily movie ranking page."""
@@ -157,6 +145,9 @@ class LifeSource(BaseSource):
             )
             response.raise_for_status()
             soup = BeautifulSoup(response.content, 'html.parser')
+            date_node = soup.select_one('.ysph_head .time')
+            date_match = re.search(r'\d{4}-\d{2}-\d{2}', date_node.get_text()) if date_node else None
+            data_date = date_match.group(0) if date_match else ''
             items = []
             for title_node in soup.select('h5.tit_h5')[:10]:
                 metrics = ' '.join(
@@ -174,6 +165,7 @@ class LifeSource(BaseSource):
                     'total': total_match.group(1) if total_match else '',
                     'days': '',
                     'source': 'national-movie-ranking',
+                    'dataDate': data_date,
                 })
             return items
         except Exception as exc:
@@ -186,6 +178,7 @@ class LifeSource(BaseSource):
         if public_items:
             return public_items
         try:
+            import akshare as ak
             df = ak.movie_boxoffice_yearly(time.strftime("%Y%m%d", time.localtime()))
             df = df.head(10)
             res = []
@@ -194,7 +187,8 @@ class LifeSource(BaseSource):
                     'name': row['影片名称'],
                     'box': f"{round(float(row['总票房'])/10000, 2)}", # 亿
                     'avg': int(float(row['平均票价'])),
-                    'date': str(row['上映日期']).replace(str(time.localtime().tm_year)+'-', '')
+                    'date': str(row['上映日期']).replace(str(time.localtime().tm_year)+'-', ''),
+                    'source': 'endata',
                 })
             return res
         except Exception as e:
@@ -224,13 +218,16 @@ class LifeSource(BaseSource):
                 name = str(item.get("movieName") or "").strip()
                 if not name:
                     continue
-                box_value = re.sub(r"[^\d.]", "", str(item.get("boxInfo") or ""))
+                box_value = box_in_yi(item.get('boxInfo'))
+                if not box_value:
+                    continue
                 result.append({
                     "name": name,
                     "box": box_value,
                     "avg": item.get("avgViewBoxDesc") or "",
                     "date": str(item.get("releaseInfo") or ""),
                     "source": "maoyan-yearly",
+                    "url": public_url(f"https://piaofang.maoyan.com/movie/{item.get('movieId')}") if str(item.get('movieId', '')).isdigit() else '',
                 })
             return result
         except Exception as exc:
@@ -243,6 +240,7 @@ class LifeSource(BaseSource):
         if public_items:
             return public_items
         try:
+            import akshare as ak
             df = ak.video_tv() 
             df = df.sort_values(by='用户热度', ascending=False).head(10)
             res = []
@@ -251,7 +249,7 @@ class LifeSource(BaseSource):
                     'name': row['名称'],
                     'type': row['类型'],
                     'hot': int(row['用户热度']),
-                    'rate': row['好评度']
+                    'rate': row['好评度'], 'source': 'endata',
                 })
             return res or self._get_douban_collection('tv_hot', 'https://m.douban.com/tv/')
         except Exception as e:
@@ -264,6 +262,7 @@ class LifeSource(BaseSource):
         if public_items:
             return public_items
         try:
+            import akshare as ak
             df = ak.video_variety_show()
             df = df.sort_values(by='用户热度', ascending=False).head(10)
             res = []
@@ -272,7 +271,7 @@ class LifeSource(BaseSource):
                     'name': row['名称'],
                     'type': row['类型'],
                     'hot': int(row['用户热度']),
-                    'rate': row['好评度']
+                    'rate': row['好评度'], 'source': 'endata',
                 })
             return res or self._get_douban_collection('show_hot', 'https://m.douban.com/tv/')
         except Exception as e:
@@ -341,6 +340,11 @@ class LifeSource(BaseSource):
                 'name': item.get('title'),
                 'rate': (item.get('rating') or {}).get('value') or '暂无',
                 'type': '豆瓣榜单',
+                'id': str(item.get('id') or ''),
+                'url': public_url(item.get('url') or (f"https://book.douban.com/subject/{item.get('id')}/" if collection.startswith('book') else f"https://movie.douban.com/subject/{item.get('id')}/")),
+                'source': collection,
+                'detail': str(item.get('card_subtitle') or '')[:180],
+                'ratingCount': (item.get('rating') or {}).get('count') or '',
             } for item in items[:10] if item.get('title')]
         except Exception as e:
             print(f"[Life] Douban collection {collection} Error: {e}")
@@ -363,7 +367,9 @@ class LifeSource(BaseSource):
                     res.append({
                         'name': item.get('title'),
                         'rate': item.get('rate'),
-                        'is_new': item.get('is_new', False)
+                        'is_new': item.get('is_new', False),
+                        'id': str(item.get('id') or ''), 'url': public_url(item.get('url')),
+                        'source': 'movie_hot_gaia',
                     })
                 return res
             return self._get_douban_collection('movie_hot_gaia', 'https://m.douban.com/movie/')
@@ -388,7 +394,9 @@ class LifeSource(BaseSource):
                     res.append({
                         'name': item.get('title'),
                         'rate': item.get('rate'),
-                        'is_new': item.get('is_new', False)
+                        'is_new': item.get('is_new', False),
+                        'id': str(item.get('id') or ''), 'url': public_url(item.get('url')),
+                        'source': 'movie_high_rate',
                     })
                 return res
             return self._get_douban_collection('movie_top250', 'https://m.douban.com/movie/')
@@ -398,21 +406,15 @@ class LifeSource(BaseSource):
 
     def _get_douban_book(self):
         """豆瓣非虚构类好书榜 Top 10"""
+        return self._get_douban_collection('book_nonfiction', 'https://m.douban.com/book/')
+
+    def _get_catalog_page(self, kind, url):
         try:
             import requests
-            url = "https://m.douban.com/rexxar/api/v2/subject_collection/book_nonfiction/items?start=0&count=10"
-            headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://m.douban.com/book/"}
-            r = requests.get(url, headers=headers, timeout=10)
-            if r.status_code == 200:
-                data = r.json()
-                res = []
-                for item in data.get("subject_collection_items", []):
-                    res.append({
-                        'name': item.get('title'),
-                        'rate': item.get('rating', {}).get('value', '暂无')
-                    })
-                return res
-            return []
-        except Exception as e:
-            print(f"[Life] Douban Book Error: {e}")
+            response = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=12)
+            response.raise_for_status()
+            response.encoding = 'utf-8'
+            return parse_movie_chart(response.text) if kind == 'movie_new' else parse_book_page(response.text, kind)
+        except Exception as exc:
+            self.logger.warning('Life catalog %s unavailable: %s', kind, type(exc).__name__)
             return []

@@ -2,6 +2,11 @@ name: "Module: Damai Performance"
 
 on:
   workflow_dispatch:
+    inputs:
+      snapshot_only:
+        description: Refresh dashboard events without notifications or delivery markers
+        type: boolean
+        default: false
 
 jobs:
   run:
@@ -30,4 +35,8 @@ jobs:
         run: pip install -r requirements.txt
         
       - name: Run Damai
+        if: ${{ !inputs.snapshot_only }}
         run: python main.py gen damai --force
+      - name: Refresh dashboard snapshot only
+        if: ${{ inputs.snapshot_only }}
+        run: python scripts/refresh_life_snapshots.py --module damai --publish
