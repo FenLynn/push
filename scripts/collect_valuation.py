@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.valuation_kv import ValuationArchive, PREFIX
-from core.valuation_sources import ValuationClient, CSI_CODES, METRICS
+from core.valuation_sources import ValuationClient, CSI_CODES, CSI_HISTORY_CODES, METRICS
 from core.market_native_recovery import MarketNativeClient, INDEX_VALUATIONS
 from core.macro_core_kv import MemoryKV
 
@@ -21,7 +21,7 @@ def main():
     parser.add_argument('--staging-dir')
     parser.add_argument('--write-budget', type=int, default=100)
     parser.add_argument('--daily-write-budget', type=int, default=150)
-    parser.add_argument('--source', choices=['all', 'industries', 'csi', 'legu'], default='all')
+    parser.add_argument('--source', choices=['all', 'industries', 'csi', 'legu', 'history'], default='all')
     args = parser.parse_args()
     if args.dry_run:
         kv = MemoryKV()
@@ -42,6 +42,47 @@ def main():
     if args.staging_dir and archive.restore_staging(args.staging_dir):
         print('Restored verified compact valuation retry staging', flush=True)
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date().isoformat()
+    if args.source in ('all', 'history'):
+        day = dt.date.fromisoformat(today)
+        try:
+            decade = day.replace(year=day.year - 10).isoformat()
+        except ValueError:
+            decade = day.replace(year=day.year - 10, day=28).isoformat()
+        def history_start(source, code):
+            prior = archive.manifest['objects'].get(source + ':' + code)
+            return decade if args.backfill or not prior else max(decade,
+                (dt.date.fromisoformat(prior['lastDate']) - dt.timedelta(days=14)).isoformat())
+        starts = {code: history_start('csi_history', code) for code in CSI_HISTORY_CODES}
+        funddb_start = history_start('funddb_daily', '399006')
+        try:
+            sessions = client.trading_dates(min([*starts.values(), funddb_start]), today)
+        except Exception as exc:
+            sessions = None
+            for key in [*('csi_history_' + code for code in CSI_HISTORY_CODES), 'funddb_daily']:
+                archive.source_status(key, exc); errors[key] = str(exc)[:200]
+        if sessions:
+            for code, start in starts.items():
+                key = 'csi_history_' + code
+                try:
+                    time.sleep(1)
+                    objects, rows = client.csi_history(code, start, today, sessions)
+                    archive.upsert('csi_history', objects, rows); archive.source_status(key)
+                    print(json.dumps({'source': 'csi_history', 'code': code, 'rows': len(rows),
+                        'first': rows[0]['date'], 'last': rows[-1]['date']}), flush=True)
+                except Exception as exc:
+                    archive.source_status(key, exc); errors[key] = str(exc)[:200]
+            try:
+                objects, rows = client.funddb_chinext(sessions)
+                # Public endpoint returns a rolling decade. Routine reads only
+                # update the overlap; closed compressed years are not rewritten.
+                rows = [row for row in rows if row['date'] >= funddb_start]
+                if not rows:
+                    raise ValueError('Public ChiNext recent history unavailable')
+                archive.upsert('funddb_daily', objects, rows); archive.source_status('funddb_daily')
+                print(json.dumps({'source': 'funddb_daily', 'code': '399006', 'rows': len(rows),
+                    'first': rows[0]['date'], 'last': rows[-1]['date']}), flush=True)
+            except Exception as exc:
+                archive.source_status('funddb_daily', exc); errors['funddb_daily'] = str(exc)[:200]
     if args.source in ('all', 'industries'):
         source = 'em_industry'
         try:
@@ -111,7 +152,8 @@ def main():
     print(json.dumps({k: v for k, v in result.items() if k != 'coverage'}, ensure_ascii=False), flush=True)
     # Individual missing optional official files retain their prior data; a new
     # source failure is explicit in the report, not fabricated as an empty success.
-    return int(not archive.manifest['objects'] or 'em_industry' in errors or 'publication' in errors)
+    return int(not archive.manifest['objects'] or 'em_industry' in errors or 'publication' in errors
+        or any(key.startswith(('csi_history_', 'funddb_daily')) for key in errors))
 
 
 if __name__ == '__main__':

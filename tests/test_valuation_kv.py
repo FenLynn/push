@@ -4,7 +4,7 @@ import unittest
 import tempfile
 from core.macro_core_kv import MemoryKV
 from core.valuation_kv import ValuationArchive, KEY, PREFIX, BUDGET_KEY, encode, decode, packed
-from core.valuation_sources import parse_industries
+from core.valuation_sources import parse_industries, parse_csi_history, parse_funddb_chinext, ValuationClient
 
 
 class DeletableKV(MemoryKV):
@@ -23,6 +23,57 @@ def rows(value=12.1234567890123, date='2026-12-04'):
 
 
 class ValuationTests(unittest.TestCase):
+    def test_official_history_peg_is_petttm_not_pe1_or_peg_and_never_fills_dates(self):
+        payload = {'code': '200', 'data': [
+            {'indexCode': '931152', 'indexNameCn': 'CS创新药', 'tradeDate': date, 'peg': value}
+            for date, value in [('20190412', None), ('20190415', 36.43), ('20190416', None),
+                                ('20190417', -2), ('20190418', 0), ('20190419', 37.04), ('20190420', 37.04)]]}
+        sessions = {'2019-04-12', '2019-04-15', '2019-04-16', '2019-04-17', '2019-04-18', '2019-04-19'}
+        objects, values = parse_csi_history(payload, '931152', '2019-04-12', '2019-04-20', sessions)
+        self.assertEqual(set(objects['931152']['metrics']), {'pe_ttm'})
+        self.assertIn('并非PEG', objects['931152']['definition'])
+        self.assertEqual([r['date'] for r in values], sorted(sessions - {'2019-04-12'}))
+        self.assertEqual([r['values']['pe_ttm'] for r in values], [36.43, None, -2, 0, 37.04])
+        payload['data'][0]['indexCode'] = '399808'
+        with self.assertRaisesRegex(ValueError, 'identity mismatch'):
+            parse_csi_history(payload, '931152', '2019-04-12', '2019-04-20', sessions)
+
+    def test_official_history_rejects_duplicate_or_out_of_range_and_no_valuation_is_not_price(self):
+        row = {'indexCode': '399808', 'indexNameCn': '中证新能', 'tradeDate': '20180618', 'peg': 30, 'close': 1000}
+        payload = {'code': 200, 'data': [row]}
+        self.assertEqual(parse_csi_history(payload, '399808', '2018-06-18', '2018-06-20', {'2018-06-19'}), ({}, []))
+        with self.assertRaisesRegex(ValueError, 'duplicated'):
+            parse_csi_history({'code': 200, 'data': [row, row]}, '399808', '2018-06-18', '2018-06-20', {'2018-06-18'})
+        row['peg'] = None
+        self.assertEqual(parse_csi_history(payload, '399808', '2018-06-18', '2018-06-20', {'2018-06-18'}), ({}, []))
+
+    def test_public_chinext_daily_pe_stays_distinct_from_market_average_and_csi(self):
+        payload = {'code': '399006.SZ', 'name': '创业板指', 'metric': 'pe', 'series': [
+            {'date': '2016-12-05', 'value': 45.874}, {'date': '2016-12-06', 'value': 45.9}]}
+        objects, values = parse_funddb_chinext(payload, {'2016-12-05', '2016-12-06'})
+        self.assertEqual(objects['399006']['symbol'], 'sz399006')
+        self.assertEqual(set(objects['399006']['metrics']), {'provider_pe'})
+        self.assertIn('未披露加权方法', objects['399006']['definition'])
+        self.assertEqual(values[0]['values']['provider_pe'], 45.874)
+        payload['code'] = '399808.SZ'
+        with self.assertRaisesRegex(ValueError, 'identity mismatch'):
+            parse_funddb_chinext(payload, {'2016-12-05'})
+
+    def test_history_fetch_uses_one_bounded_request_and_rejects_twenty_day_decade(self):
+        class FakeResponse:
+            def json(self):
+                return {'code': 200, 'data': [{'indexCode': '399808', 'indexNameCn': '中证新能',
+                    'tradeDate': '20261204', 'peg': 16.79}]}
+        class FakeClient(ValuationClient):
+            calls = 0
+            def get(self, *args, **kwargs):
+                self.calls += 1; return FakeResponse()
+        client = FakeClient()
+        days = {(dt.date(2016, 12, 5) + dt.timedelta(days=i)).isoformat() for i in range(3653)}
+        with self.assertRaisesRegex(ValueError, 'short/truncated'):
+            client.csi_history('399808', '2016-12-05', '2026-12-05', days)
+        self.assertEqual(client.calls, 1)
+
     def test_run_budget_is_checked_before_any_write_and_old_manifest_is_not_touched(self):
         kv = MemoryKV(); a = ValuationArchive(kv)
         a.upsert('test', META, rows(date='2017-01-03') + rows())

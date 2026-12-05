@@ -9,6 +9,8 @@ import requests
 
 EM = 'https://datacenter-web.eastmoney.com/api/data/v1/get'
 CSI = 'https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/indicator/'
+CSI_HISTORY = 'https://www.csindex.com.cn/csindex-home/perf/index-perf'
+FUNDDB_HISTORY = 'https://ai2.jiucaishuo.com/api/index-valuation/history'
 METRICS = {
     'pe_ttm': {'label': '滚动PE', 'unit': '倍'}, 'pe_lyr': {'label': '静态PE', 'unit': '倍'},
     'pb': {'label': 'PB', 'unit': '倍'}, 'ps_ttm': {'label': '滚动PS', 'unit': '倍'},
@@ -24,6 +26,7 @@ CSI_CODES = {
     '399967': ('中证军工', 'csi399967'), '931152': ('CS创新药', 'csi931152'),
     '931151': ('光伏产业', 'csi931151'), '399808': ('中证新能', 'csi399808'), '930707': ('中证畜牧', 'csi930707')
 }
+CSI_HISTORY_CODES = {**CSI_CODES, '000001': ('上证指数', 'sh000001')}
 FOCUS = {'016165': '白酒', '016147': '猪肉相关', '016024': '医药', '016081': '医药', '016085': '医药',
     '016082': '医药', '016047': '医药', '016083': '医药', '016017': '房地产', '016086': '房地产',
     '016072': '光伏', '016074': '新能源', '016073': '新能源', '016027': '证券',
@@ -79,7 +82,7 @@ def parse_csi(content, code):
         raise ValueError('Official valuation file empty/duplicated')
     kind = 'core' if symbol.startswith('sh') else 'theme'
     meta = {'label': expected, 'symbol': symbol, 'kind': kind, 'frequency': 'daily',
-        'metrics': {v: METRICS[v] for v in fields.values()}, 'provider': '中证指数官网',
+        'metrics': {v: METRICS[v] for v in fields.values()}, 'provider': '中证官网PE1/PE2近期',
         'sourceUrl': CSI + code + 'indicator.xls',
         'definition': '官方PE1/PE2及股息率1/2，分别保留股本口径；不改名为其他供应商的TTM估值。',
         'focus': {'931152': '创新药', '931151': '光伏', '399808': '新能源', '930707': '猪肉相关',
@@ -87,12 +90,79 @@ def parse_csi(content, code):
     return {code: meta}, rows
 
 
+def parse_csi_history(payload, code, start, end, trading_dates):
+    """The official chart calls `peg` PETTM, NOT PEG or PE1/PE2.
+
+    Its API can insert a non-trading query-start anchor (and contains a stray
+    2018-06-18 holiday row). Only independently verified exchange sessions enter
+    the archive. We never create a missing session or backfill a null PE.
+    """
+    if str(payload.get('code')) != '200' or not isinstance(payload.get('data'), list):
+        raise ValueError('Official historical valuation response contract changed')
+    expected, symbol = CSI_HISTORY_CODES[code]
+    rows, seen = [], set()
+    for item in payload['data']:
+        if str(item.get('indexCode')) != code or item.get('indexNameCn') != expected or 'peg' not in item:
+            raise ValueError('Official historical index/field identity mismatch')
+        date = dt.datetime.strptime(str(item['tradeDate']), '%Y%m%d').date().isoformat()
+        if date in seen or not start <= date <= end:
+            raise ValueError('Official historical dates duplicated/outside requested interval')
+        seen.add(date)
+        if date in trading_dates:
+            rows.append({'code': code, 'date': date, 'values': {'pe_ttm': finite(item['peg'])}})
+    rows.sort(key=lambda row: row['date'])
+    # Leading unavailable valuations are not a decade of observations. Internal
+    # source nulls remain null; the surrounding series is never interpolated.
+    valid = [row['date'] for row in rows if row['values']['pe_ttm'] is not None]
+    if not valid:
+        return {}, []
+    rows = [row for row in rows if valid[0] <= row['date'] <= valid[-1]]
+    meta = {'label': expected, 'symbol': symbol, 'kind': 'core' if symbol.startswith('sh') else 'theme',
+        'frequency': 'daily', 'metrics': {'pe_ttm': METRICS['pe_ttm']}, 'provider': '中证官网滚动PE历史',
+        'sourceUrl': CSI_HISTORY + '?indexCode=' + code,
+        'definition': '中证官网历史估值图的滚动市盈率（PETTM，原字段peg，并非PEG）。独立保存，不与PE1/PE2或其他供应商估值拼接；仅保留核实的交易日，缺失不填补。',
+        'focus': {'931152': '创新药', '931151': '光伏', '399808': '新能源', '930707': '猪肉相关',
+                  '000991': '医药', '000952': '房地产', '399967': '军工', '000932': '消费'}.get(code, '')}
+    return {code: meta}, rows
+
+
+def parse_funddb_chinext(payload, trading_dates):
+    # This public series does not disclose an aggregation formula. Keep the
+    # provider's PE identity; never call it CSI PETTM or Legu aggregate PE.
+    if payload.get('code') != '399006.SZ' or payload.get('metric') != 'pe' or payload.get('name') != '创业板指':
+        raise ValueError('Public ChiNext PE identity mismatch')
+    values = payload.get('series')
+    if not isinstance(values, list) or not values:
+        raise ValueError('Public ChiNext daily history unavailable')
+    rows, seen = [], set()
+    for item in values:
+        date = str(item['date']); dt.date.fromisoformat(date)
+        if date in seen or 'value' not in item:
+            raise ValueError('Public ChiNext daily dates/fields changed')
+        seen.add(date)
+        if date in trading_dates:
+            rows.append({'code': '399006', 'date': date, 'values': {'provider_pe': finite(item['value'])}})
+    rows.sort(key=lambda row: row['date'])
+    valid = [row['date'] for row in rows if row['values']['provider_pe'] is not None]
+    if not valid:
+        raise ValueError('Public ChiNext history has no native PE observations')
+    rows = [row for row in rows if valid[0] <= row['date'] <= valid[-1]]
+    meta = {'label': '创业板指', 'symbol': 'sz399006', 'kind': 'core', 'frequency': 'daily',
+        'provider': '韭圈儿公开PE历史', 'sourceUrl': FUNDDB_HISTORY + '?code=399006.SZ&metric=pe',
+        'metrics': {'provider_pe': {'label': '公开PE（韭圈儿）', 'unit': '倍'}}, 'focus': '',
+        'definition': '韭圈儿公开市盈率原序列；页面未披露加权方法，故不标为中证滚动PE、市场平均PE或乐咕整体PE，不跨源拼接。仅归档真实交易日，缺失不填补。'}
+    return {'399006': meta}, rows
+
+
 class ValuationClient:
     def __init__(self):
         self.session = requests.Session()
         self.session.headers['User-Agent'] = 'Mozilla/5.0'
+        self.refused = set()
 
     def get(self, url, **kwargs):
+        if url in self.refused:
+            raise RuntimeError('Source declined this run; retain prior data and retry next scheduled run')
         last = None
         for attempt in range(3):
             try:
@@ -101,6 +171,8 @@ class ValuationClient:
                 return result
             except requests.RequestException as exc:
                 last = exc
+                if getattr(exc.response, 'status_code', 0) in (401, 403):
+                    self.refused.add(url)
                 if getattr(exc.response, 'status_code', 0) in (401, 403, 404):
                     break
                 if attempt < 2:
@@ -137,3 +209,48 @@ class ValuationClient:
 
     def csi(self, code):
         return parse_csi(self.get(CSI + code + 'indicator.xls').content, code)
+
+    def trading_dates(self, start, end):
+        """Use real SSE composite day bars as a session calendar, never as PE."""
+        dates = set()
+        url = 'https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get'
+        for year in range(int(start[:4]), int(end[:4]) + 1, 2):
+            a, b = max(start, f'{year}-01-01'), min(end, f'{year + 1}-12-31')
+            payload = self.get(url, params={'param': f'sh000001,day,{a},{b},640,'}).json()
+            rows = (payload.get('data') or {}).get('sh000001', {}).get('day')
+            if payload.get('code') != 0 or not isinstance(rows, list) or not rows:
+                raise ValueError('Independent trading-session calendar unavailable')
+            raw_dates = [str(row[0]) for row in rows]
+            if len(raw_dates) >= 640 and min(raw_dates) >= a:
+                raise ValueError('Trading-session calendar page truncated')
+            for date in raw_dates:
+                parsed = dt.date.fromisoformat(date)
+                if a <= date <= b:
+                    if parsed.weekday() > 4 or date in dates:
+                        raise ValueError('Trading-session calendar invalid/duplicated')
+                    dates.add(date)
+        if not dates or max(dates) < (dt.date.fromisoformat(end) - dt.timedelta(days=15)).isoformat():
+            raise ValueError('Trading-session calendar stale')
+        return dates
+
+    def csi_history(self, code, start, end, trading_dates):
+        sessions = sorted(date for date in trading_dates if start <= date <= end)
+        if not sessions:
+            raise ValueError('No verified exchange sessions in requested interval')
+        # A normal website chart request contains the full decade (<3,000 days).
+        # One bounded request per index avoids dozens of tiny year queries that
+        # trigger the provider's rate limit. Routine runs request only 14 days.
+        a, b = sessions[0], sessions[-1]
+        payload = self.get(CSI_HISTORY, params={'indexCode': code,
+            'startDate': a.replace('-', ''), 'endDate': b.replace('-', '')}).json()
+        objects, rows = parse_csi_history(payload, code, a, b, trading_dates)
+        if not rows:
+            raise ValueError('Official historical PE unavailable; prior history retained')
+        if len(payload['data']) >= 3000 or (len(sessions) > 2000 and len(rows) < 1000):
+            raise ValueError('Official decade history unexpectedly short/truncated')
+        return objects, rows
+
+    def funddb_chinext(self, trading_dates):
+        payload = self.get(FUNDDB_HISTORY, params={'code': '399006.SZ', 'name': '创业板指',
+            'metric': 'pe', 'years2': 10}).json()
+        return parse_funddb_chinext(payload, trading_dates)

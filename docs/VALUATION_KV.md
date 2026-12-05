@@ -21,9 +21,29 @@ parsers and existing records remain available for rollback.
   The moving latest point is reconciled, not accumulated as fake monthly days.
   The genuine latest-day observation is also kept in a separate daily archive
   starting at collection time. It does not imply historical daily coverage.
-- Full core-index daily decade has not been obtained from an authorized free
-  stable source. Tushare/Lixinger require an account/entitlement not configured in
-  this project; no purchase or unofficial substitution is made.
+- CSI's public historical-chart endpoint `csindex-home/perf/index-perf` also
+  supplies `peg`. The official chart explicitly labels this field **PETTM /
+  滚动市盈率**, not the PEG growth ratio and not the indicator file's PE1/PE2.
+  It is archived independently as `csi_history/<code>/pe_ttm`. Direct source
+  probes on 2026-12-05 verified 2016-12-05–2026-12-04 for new energy and the
+  older core indices; innovative drug has actual valuations from 2019-04-15,
+  STAR50 from 2020-07-06. No pre-valuation price rows become PE observations.
+- The historical API inserts non-trading start anchors and has a stray
+  2018-06-18 holiday record. Independently verified SSE day-bar session dates
+  filter these out. That calendar contributes no prices/valuations and never
+  fills missing dates. One bounded chart request per index avoids excessive
+  year-by-year requests. A 401/403 stops further requests to that endpoint for
+  this run; failures are visible and keep prior history. No challenge bypass.
+- ChiNext is not covered by the CSI chart. Its separately named
+  `funddb_daily/399006/provider_pe` uses the unauthenticated public index chart
+  at funddb.cn (not its paid tools). Verified source range:
+  2016-12-05–2026-12-04, 2,429 sessions. The page calls this PE but does not
+  disclose aggregation details. Accordingly it is **not** renamed PETTM,
+  market-average PE, or Legu aggregate PE, and is never spliced into those.
+- New long daily providers are preferred on new selections. A one-time UI
+  upgrade moves the old short-file/monthly default to the available long daily
+  series; subsequent explicit choices survive refresh/reload. Source captions
+  distinguish recent PE1/PE2 from historical PETTM and show the starting year.
 
 ## Storage and update contract
 
@@ -97,3 +117,7 @@ Source endpoints:
 - https://data.eastmoney.com/gzfx/hylist.html
 - https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/indicator/000300indicator.xls
 - https://legulegu.com/stockdata/sz50-ttm-lyr
+- https://www.csindex.com.cn/csindex-home/perf/index-perf
+- https://www.csindex.com.cn/zh-CN/indices/index-detail/931152
+- https://funddb.cn/tools/index-valuation
+- https://ai2.jiucaishuo.com/api/index-valuation/history
