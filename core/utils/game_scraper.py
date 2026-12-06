@@ -2,12 +2,61 @@
 import requests
 from bs4 import BeautifulSoup
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import re
 
 
 SCORE_ENDPOINT = "https://bifen4pc2.qiumibao.com/json/{date}/v2/{match_id}.htm"
+BJT = timezone(timedelta(hours=8))
+
+
+def parse_completed_schedule(html, target_keywords=(), now=None):
+    """Read real scores from the source's completed list, not its future homepage."""
+    now = now or datetime.now(BJT)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=BJT)
+    results = []
+    for node in BeautifulSoup(html, 'html.parser').select('li[data-time]'):
+        raw_time = str(node.get('data-time') or '')
+        try:
+            starts_at = datetime.strptime(raw_time, '%Y-%m-%d %H:%M').replace(tzinfo=BJT)
+        except ValueError:
+            continue
+        if not timedelta(0) <= now - starts_at < timedelta(hours=48):
+            continue
+        text = node.get_text(' ', strip=True)
+        if target_keywords and not any(str(key).upper() in text.upper() for key in target_keywords):
+            continue
+        league_node, teams = node.select_one('._league'), node.select_one('._teams')
+        if not league_node or not teams:
+            continue
+        score_node = teams.find('span')
+        score = re.fullmatch(r'(\d+)\s*[-:]\s*(\d+)', score_node.get_text(strip=True)) if score_node else None
+        names = [str(value).strip() for value in teams.find_all(string=True, recursive=False) if str(value).strip()]
+        event_id = re.fullmatch(r'saishi(\d+)', str(node.get('id') or ''))
+        if not score or len(names) != 2 or not event_id:
+            continue
+        league = league_node.get_text(' ', strip=True)
+        kind = next((label for pattern, label in [
+            (r'英雄联盟|LOL|LPL|LCK', 'LOL'), (r'KPL|王者', '王者'), (r'DOTA|刀塔|梦幻联赛', 'Dota2'),
+            (r'乒乓', '乒乓'), (r'篮球|NBA|CBA|NCAA', '篮球'), (r'网球', '网球'),
+        ] if re.search(pattern, league, re.I)), '足球')
+        a, b = map(int, score.groups())
+        if kind == 'LOL' and a == b == 0:
+            continue
+        images = [str(img.get('src') or '') for img in teams.find_all('img')]
+        observed = now.isoformat()
+        results.append({
+            'id': event_id.group(1), 'provider_id': event_id.group(1), 'provider': 'zhibo8',
+            'raw_time': raw_time, 'date': raw_time[:10], 'time': raw_time[11:16],
+            'league': league, 'team_a': names[0], 'team_b': names[1], 'type': kind,
+            'team_a_logo': images[0] if images else '', 'team_b_logo': images[1] if len(images) > 1 else '',
+            'media': '直播吧完赛赛程', 'status': 'finished', 'status_known': True, 'live': False,
+            'score_a': a, 'score_b': b, 'winner': names[0] if a > b else names[1] if b > a else '',
+            'finishedAt': observed, 'finishedAtSource': 'observed', 'statusUpdatedAt': observed,
+        })
+    return results
 
 
 def _nullable_score(value):
@@ -221,6 +270,17 @@ class GameSchedule:
                     })
 
             self._enrich_started_matches(results)
+            # One bounded page also covers matches removed from the homepage after finishing.
+            try:
+                completed = requests.get('https://www.zhibo8.com/schedule/finish_more.htm', headers=self.HEADERS, timeout=8)
+                if completed.status_code == 200:
+                    completed.encoding = 'utf-8'
+                    finished = parse_completed_schedule(completed.text, self.target_keywords)
+                    by_id = {str(match.get('id')): match for match in results}
+                    by_id.update({str(match['id']): match for match in finished})
+                    results = list(by_id.values())
+            except requests.RequestException:
+                pass  # A failed optional results page must not remove future schedules.
             df = pd.DataFrame(results)
             return df
             

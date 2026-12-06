@@ -2,7 +2,7 @@ import sys
 import os
 import time
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -69,7 +69,9 @@ class GameSource(BaseSource):
             checked_at = datetime.now().astimezone().isoformat()
             health = self._build_health(days_data, official_matches, checked_at)
             # 挑选 Hero Match (推荐赛事)
-            hero_match = self._pick_hero_match(days_data)
+            today = datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d')
+            upcoming_days = [day for day in days_data if day.get('date', '') >= today]
+            hero_match = self._pick_hero_match(upcoming_days)
             total_matches = sum(len(day.get('matches', [])) for day in days_data)
             export_dashboard_snapshot('game', {
                 'heroMatch': hero_match,
@@ -92,7 +94,7 @@ class GameSource(BaseSource):
             final_content = ""
             
             # Deep copy to allow modification without affecting cache if we had one
-            current_data = days_data[:] 
+            current_data = upcoming_days[:]
             
             while True:
                 # Render current data
@@ -169,6 +171,8 @@ class GameSource(BaseSource):
         candidates = []
         for day in days_data[:2]: # Look at first 2 days
             for m in day['matches']:
+                if str(m.get('status') or '').lower() in ('finished', 'completed', 'complete', 'cancelled'):
+                    continue
                 score = 0
                 content = (m['league'] + m['team_a'] + m['team_b']).upper()
                 
@@ -303,11 +307,12 @@ class GameSource(BaseSource):
             'conflicts': [],
         }
         by_date = {str(day.get('date') or ''): {**day, 'matches': list(day.get('matches') or [])} for day in days_data}
-        today = datetime.now().strftime('%Y-%m-%d')
+        today = datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d')
+        archive_cutoff = (datetime.now(timezone(timedelta(hours=8))) - timedelta(hours=48)).strftime('%Y-%m-%d')
         for match in official_matches:
             if not match.get('date'):
                 continue
-            if match.get('status') == 'completed' and match.get('date') != today:
+            if match.get('status') == 'completed' and match.get('date', '') < archive_cutoff:
                 continue
             date_str = match['date']
             day = by_date.get(date_str)
@@ -403,12 +408,13 @@ class GameSource(BaseSource):
         if df.empty:
             return []
 
-        today = datetime.now().strftime('%Y-%m-%d')
+        today = datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d')
+        archive_cutoff = (datetime.now(timezone(timedelta(hours=8))) - timedelta(hours=48)).strftime('%Y-%m-%d')
         target_dates = sorted(
             {
                 str(value)
                 for value in df['date'].dropna().astype(str).tolist()
-                if str(value) >= today
+                if str(value) >= archive_cutoff
             }
         )
         
@@ -435,6 +441,8 @@ class GameSource(BaseSource):
                     league, team_a, team_b = self._parse_content(row.get('content', ''))
 
                 if not self._should_publish_match(row.get('type'), league, team_a, team_b):
+                    continue
+                if date_str < today and str(row_value('status', '')).lower() not in ('finished', 'completed', 'complete'):
                     continue
                 
                 # 高亮处理 logic
@@ -472,6 +480,9 @@ class GameSource(BaseSource):
                     'period_text': row_value('period_text', ''),
                     'current_game': row_value('current_game'),
                     'winner': row_value('winner', ''),
+                    'finishedAt': row_value('finishedAt', ''),
+                    'finishedAtSource': row_value('finishedAtSource', ''),
+                    'statusUpdatedAt': row_value('statusUpdatedAt', ''),
                 })
             
             if not matches:
