@@ -162,8 +162,8 @@ def attach_metrics(payload):
         for row in audience.get('entries') or []:
             title=normalized(row.get('name'))
             exact = title in names
-            # Chinese daily tables append episode numbers, separated by whitespace.
-            if region=='CN': exact = exact or normalized(re.sub(r'\s*\d+(?:\s+\d+)*\s*$','',row.get('name',''))) in names
+            # Only strip explicit spacing or multiple episode numbers; a bare 2 may be a sequel.
+            if region=='CN': exact = exact or normalized(re.sub(r'(?:\s+\d+(?:\s+\d+)*|\d+\s+\d+(?:\s+\d+)*)\s*$','',row.get('name',''))) in names
             if exact and normalized(row.get('network')) in networks: matches.append(row)
         # Multiple sessions of one programme cannot be silently reduced to a maximum.
         if len(matches)==1:

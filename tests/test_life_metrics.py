@@ -57,6 +57,8 @@ class LifeMetricsTests(TestCase):
         p={'tvSchedule':{'entries':[{'showKey':'a','network':'CCTV-8'}],'catalog':{'a':{'nameZh':'此刻的生活','countryCode':'CN'}}},'audience':{'CN':{'entries':rows,'sourceUrl':'https://piaofang.maoyan.com/tv-viewing','updatedAt':NOW.isoformat()}}}
         m=attach_metrics(p)['tvSchedule']['catalog']['a']['metrics'][0]
         self.assertEqual(m['value'],2.5449);self.assertEqual(m['label'],'猫眼实时收视率');self.assertEqual(m['dataDate'],'')
+        p['audience']['CN']['entries'][0]['name']='此刻的生活2'
+        self.assertEqual(attach_metrics(p)['tvSchedule']['catalog']['a']['metrics'],[])
 
     def test_audience_cache_keeps_its_success_timestamp_on_failure_and_expires(self):
         first=collect_audience({},fetcher=lambda region:[{'name':region}],now=NOW)
