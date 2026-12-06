@@ -15,7 +15,7 @@ from .catalog import clean, image_url, public_url
 from .netflix import age_hours
 from .schedule import slot_name
 
-MAX_TITLES = 100
+MAX_TITLES = 120
 # Verified initial matches; successful live/cache results always take precedence.
 VERIFIED_NAMES = json.loads(Path(__file__).with_name('drama_names.json').read_text(encoding='utf-8'))
 COUNTRIES = {'KR': '韩国', 'US': '美国', 'GB': '英国', 'CN': '中国大陆', 'JP': '日本'}
@@ -102,6 +102,7 @@ def fetch_title(seed, old, now, deadline, request=get_json):
                 'originalName': clean(show.get('name') or seed.get('name')),
                 'year': str(show.get('premiered') or '')[:4],
                 'countryCode': (network.get('country') or {}).get('code') or result.get('countryCode', ''),
+                'officialUrl': public_url(show.get('officialSite')),
                 'image': image_url((show.get('image') or {}).get('medium')),
                 'intro': clean(BeautifulSoup(show.get('summary') or '', 'html.parser').get_text(' ', strip=True), 1000),
                 'actors': [clean((row.get('person') or {}).get('name'), 60) for row in (show.get('_embedded') or {}).get('cast', [])[:6]],
@@ -111,11 +112,22 @@ def fetch_title(seed, old, now, deadline, request=get_json):
             # A transient Douban failure must not replace verified Chinese details.
             result.update({k: v for k, v in origin.items() if not result.get('nameZh') or k in ('originalName', 'countryCode', 'slot')})
         result['originUpdatedAt'] = stamp
+    if seed.get('region') == 'CN' and key.startswith('tvmaze:') and 'aliases' not in result and monotonic() < deadline:
+        try:
+            aliases = request(f'https://api.tvmaze.com/shows/{key.split(":")[1]}/akas')
+            result['aliases'] = [clean(row.get('name')) for row in aliases if (row.get('country') or {}).get('code') in ('CN', 'TW', 'HK')][:8]
+        except (requests.RequestException, ValueError, TypeError):
+            pass
+    if seed.get('region') == 'CN' and not result.get('nameZh'):
+        native = next((name for name in result.get('aliases', []) if re.search(r'[\u4e00-\u9fff]', name)), '')
+        if native:
+            result.update({'nameZh': native, 'titleSource': 'TVmaze 中文别名'})
     if monotonic() >= deadline:
         return result
     try:
-        match = search_match(result.get('originalName') or seed['name'], result, request, deadline)
-        if not match and key.startswith('tvmaze:') and monotonic() < deadline:
+        query = result.get('nameZh') if seed.get('region') == 'CN' else ''
+        match = search_match(query or result.get('originalName') or seed['name'], result, request, deadline)
+        if not match and seed.get('region') != 'CN' and key.startswith('tvmaze:') and monotonic() < deadline:
             if 'aliases' not in result:
                 aliases = request(f'https://api.tvmaze.com/shows/{key.split(":")[1]}/akas')
                 result['aliases'] = [clean(row.get('name')) for row in aliases if (row.get('country') or {}).get('code') in ('KR', 'CN', 'TW', 'HK')][:8]
@@ -139,6 +151,7 @@ def fetch_title(seed, old, now, deadline, request=get_json):
                     'year': clean(detail.get('year'), 10), 'matchState': 'matched',
                     'matchMethod': 'exact-alias-year' if result.get('year') else 'exact-alias-country',
                     'detailSource': '豆瓣', 'detailUpdatedAt': stamp,
+                    'titleSource': '豆瓣',
                 })
     except (requests.RequestException, ValueError, TypeError, KeyError):
         result['localizationAttemptedAt'] = stamp
@@ -156,7 +169,7 @@ def enrich_schedule(schedule, previous, *, fetcher=fetch_title, now=None, budget
         seeds.setdefault(key, item)
     today = now.date().isoformat()
     seeds = dict(sorted(seeds.items(), key=lambda row: (
-        {'KR': 0, 'Netflix': 1, 'US': 2}.get(row[1].get('region'), 3),
+        {'CN': 0, 'KR': 1, 'Netflix': 2, 'US': 3}.get(row[1].get('region'), 4),
         not any(item.get('showKey') == row[0] and str(item.get('startsAt'))[:10] >= today for item in schedule.get('entries') or []))))
     catalog = {}
     for key, seed in seeds.items():

@@ -70,3 +70,27 @@ class DramaDetailsTests(TestCase):
         result = enrich_schedule({'entries': [dict(SEED)]}, {'tvSchedule': {'catalog': {'tvmaze:999999': old}}}, now=NOW, fetcher=fail)
         self.assertEqual(result['catalog']['tvmaze:999999']['nameZh'], '示例剧')
         self.assertEqual(result['catalog']['tvmaze:999999']['matchState'], 'cached')
+
+    def test_native_chinese_alias_is_cached_when_douban_is_unavailable(self):
+        def request(url, params=None):
+            if url.endswith('/akas'):
+                return [{'name':'不为人知的故事','country':{'code':'CN'}}]
+            raise requests.HTTPError()
+        old={**ORIGIN,'countryCode':'CN','originUpdatedAt':NOW.isoformat()}
+        result=fetch_title({**SEED,'region':'CN'},old,NOW,monotonic()+5,request)
+        self.assertEqual(result['nameZh'],'不为人知的故事')
+        self.assertEqual(result['titleSource'],'TVmaze 中文别名')
+        self.assertNotIn('doubanId',result)
+
+    def test_chinese_search_prefers_native_name_and_verified_douban_metadata(self):
+        queries=[]
+        def request(url, params=None):
+            if url.endswith('/akas'): return [{'name':'示例剧','country':{'code':'CN'}}]
+            if '/search/' in url:
+                queries.append(params['q'])
+                return {'items':[{'target_type':'tv','target':{'id':'123','year':'2026'}}]}
+            return {**DETAIL,'countries':['中国大陆']}
+        result=fetch_title({**SEED,'region':'CN'},{**ORIGIN,'countryCode':'CN','originUpdatedAt':NOW.isoformat()},NOW,monotonic()+5,request)
+        self.assertEqual(queries,['示例剧'])
+        self.assertEqual(result['titleSource'],'豆瓣')
+        self.assertEqual(result['actors'],['主演甲'])

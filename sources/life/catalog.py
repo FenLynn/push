@@ -54,7 +54,7 @@ def public_url(value, base='https://book.douban.com/'):
         return ''
     if parsed.hostname not in {'book.douban.com', 'movie.douban.com', 'm.douban.com', 'www.douban.com', 'piaofang.maoyan.com',
                                'www.netflix.com', 'www.tvmaze.com', 'schedule.kbs.co.kr', 'program.kbs.co.kr',
-                               'schedule.imbc.com', 'program.imbc.com'}:
+                               'schedule.imbc.com', 'program.imbc.com', 'v.qq.com', 'v.youku.com', 'www.iqiyi.com', 'www.iq.com', 'www.mgtv.com', 'tv.cctv.com'}:
         return ''
     return url
 

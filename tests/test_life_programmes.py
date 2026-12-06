@@ -70,23 +70,33 @@ class ProgrammeTests(unittest.TestCase):
         self.assertEqual(items[0]['episode'], '第 95 集')
         self.assertEqual(items[0]['startsAt'], '2026-12-07T18:05+08:00')
 
+    def test_chinese_schedule_uses_real_episode_dates_and_excludes_animation_and_imports(self):
+        show = {'name':'Drama', 'type':'Scripted', 'language':'Chinese', 'webChannel':{'name':'Youku','country':{'code':'CN'}}, 'url':'https://www.tvmaze.com/shows/87067/a'}
+        row = {'id':1,'show':show,'airdate':'2026-12-06','airtime':'12:00','airstamp':'2026-12-06T04:00:00Z'}
+        rows = [row, {**row,'id':2,'show':{**show,'type':'Animation'}}, {**row,'id':3,'show':{**show,'language':'English'}}]
+        items = parse_tvmaze(rows,'CN')
+        self.assertEqual(len(items),1)
+        self.assertEqual(items[0]['region'],'CN')
+        self.assertEqual(items[0]['startsAt'],'2026-12-06T12:00+08:00')
+        self.assertEqual(items[0]['network'],'Youku')
+
     def test_day_cache_is_bounded_and_survives_beijing_midnight(self):
         calls = []
         def fetch(provider, date):
             calls.append((provider, date))
             return [{'id': f'{provider}:{date}', 'name': 'A', 'startsAt': date + 'T23:00+08:00', 'network': provider, 'region': provider}]
         schedule, _ = collect_schedule({}, fetcher=fetch, now=NOW)
-        self.assertEqual(len(calls), 141, 'five rolling weeks include the US cross-date boundary')
+        self.assertEqual(len(calls), 176, 'five rolling weeks include China and the US cross-date boundary')
         calls.clear()
         repeated, _ = collect_schedule({'tvSchedule': schedule}, fetcher=fetch, now=NOW + timedelta(hours=1))
         self.assertEqual(calls, [])
         self.assertEqual(len(repeated['entries']), len(schedule['entries']))
         midnight, _ = collect_schedule({'tvSchedule': schedule}, fetcher=fetch, now=NOW + timedelta(hours=14))
-        self.assertEqual(len(calls), 28, 'a new Monday extends the rolling calendar by one cached week')
+        self.assertEqual(len(calls), 35, 'a new Monday extends the rolling calendar by one cached week')
         self.assertTrue(all(date >= '2027-01-04' for _, date in calls), 'existing days are reused across midnight')
         calls.clear()
         collect_schedule({'tvSchedule': midnight}, fetcher=fetch, now=NOW + timedelta(days=1))
-        self.assertEqual(len(calls), 29, 'only the near-term week needs a daily refresh')
+        self.assertEqual(len(calls), 36, 'only the near-term week needs a daily refresh')
         self.assertLessEqual(len(repeated['entries']), 1500)
 
     def test_calendar_keeps_actual_month_dates_without_large_description_fields(self):
@@ -109,6 +119,18 @@ class ProgrammeTests(unittest.TestCase):
         self.assertTrue(schedule['truncated'])
         self.assertEqual(status['state'],'cached')
         self.assertTrue(any(meta['state']=='cached' for meta in schedule['days'].values()))
+
+    def test_chinese_source_failure_reuses_cache_without_changing_its_success_time(self):
+        def fetch(provider,date):
+            return [{'id':f'{provider}:{date}','name':'Drama','startsAt':date,'region':provider,'network':'Youku'}]
+        initial,_=collect_schedule({},fetcher=fetch,now=NOW)
+        def fail_cn(provider,date):
+            if provider=='CN': raise requests.Timeout()
+            return fetch(provider,date)
+        result,_=collect_schedule({'tvSchedule':initial},fetcher=fail_cn,now=NOW+timedelta(days=1))
+        self.assertEqual(result['sources']['CN']['state'],'cached')
+        self.assertEqual(result['sources']['CN']['updatedAt'],initial['sources']['CN']['updatedAt'])
+        self.assertTrue(any(item['region']=='CN' for item in result['entries']))
 
 
 if __name__ == '__main__':

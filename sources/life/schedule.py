@@ -12,7 +12,7 @@ from sources.life.netflix import age_hours
 
 BJT = timezone(timedelta(hours=8))
 KST = timezone(timedelta(hours=9))
-PROVIDERS = ('KR', 'US', 'Netflix', 'MBC')
+PROVIDERS = ('KR', 'US', 'Netflix', 'MBC', 'CN')
 MAX_ENTRIES = 1500
 CALENDAR_FIELDS = ('id', 'name', 'startsAt', 'timeKnown', 'region', 'network', 'url', 'source', 'cacheKey', 'slot')
 
@@ -37,6 +37,8 @@ def parse_tvmaze(rows, provider):
     for episode in rows if isinstance(rows, list) else []:
         show = episode.get('show') or (episode.get('_embedded') or {}).get('show') or {}
         if show.get('type') != 'Scripted' or not show.get('name'):
+            continue
+        if provider == 'CN' and show.get('language') not in ('Chinese', 'Mandarin', 'Cantonese'):
             continue
         network = show.get('network') or show.get('webChannel') or {}
         if provider == 'Netflix' and network.get('name') != 'Netflix':
@@ -193,5 +195,10 @@ def collect_schedule(previous, *, fetcher=fetch_day, now=None):
     info = {'source': 'tvmaze-mbc', 'sourceLabel': 'TVmaze · CC BY-SA / MBC 官方',
             'sourceUrl': 'https://www.tvmaze.com/', 'state': state, 'updatedAt': updated,
             'attemptedAt': stamp, 'period': f'{month_start:%Y年%m月} · 已公布排期'}
+    cn_days = [days[f'CN:{date}'] for date in calendar_dates]
+    cn_info = {'source': 'tvmaze-cn', 'sourceLabel': 'TVmaze · 国产剧已公布排期 · CC BY-SA',
+               'sourceUrl': 'https://www.tvmaze.com/schedule?country=CN',
+               'state': 'fresh' if all(day.get('state') == 'fresh' for day in cn_days) else 'cached' if any(item.get('region') == 'CN' for item in result) else 'unavailable',
+               'updatedAt': max((day['updatedAt'] for day in cn_days if day.get('updatedAt')), default=''), 'attemptedAt': stamp}
     return {'version': 3, 'dates': dates, 'calendarRange': [range_start.isoformat(), range_end.isoformat()], 'entries': result, 'days': days, 'timezone': 'Asia/Shanghai',
-            'truncated': len(entries) > MAX_ENTRIES}, info
+            'sources': {'CN': cn_info}, 'truncated': len(entries) > MAX_ENTRIES}, info
