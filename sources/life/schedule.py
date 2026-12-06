@@ -14,7 +14,7 @@ BJT = timezone(timedelta(hours=8))
 KST = timezone(timedelta(hours=9))
 PROVIDERS = ('KR', 'US', 'Netflix', 'MBC')
 MAX_ENTRIES = 1500
-CALENDAR_FIELDS = ('id', 'name', 'startsAt', 'region', 'network', 'url', 'source', 'cacheKey')
+CALENDAR_FIELDS = ('id', 'name', 'startsAt', 'timeKnown', 'region', 'network', 'url', 'source', 'cacheKey', 'slot')
 
 
 def slot_name(days):
@@ -134,7 +134,7 @@ def collect_schedule(previous, *, fetcher=fetch_day, now=None):
     next_month = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
     # Include the Monday preceding this month so the first week stays complete.
     range_start = month_start - timedelta(days=month_start.weekday())
-    range_end = max(next_month - timedelta(days=1), start + timedelta(days=6))
+    range_end = max(next_month - timedelta(days=1), start - timedelta(days=start.weekday()) + timedelta(days=34))
     calendar_dates = [(range_start + timedelta(days=offset)).isoformat() for offset in range((range_end - range_start).days + 1)]
     tasks = [(provider, date) for provider in PROVIDERS for date in ([(range_start - timedelta(days=1)).isoformat()] + calendar_dates if provider == 'US' else calendar_dates)]
     old = previous.get('tvSchedule') or {}

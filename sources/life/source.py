@@ -11,6 +11,7 @@ from sources.life.catalog import LIFE_FIELDS, source_info, parse_book_page, pars
 from sources.life.details import enrich_lists
 from sources.life.netflix import collect_netflix
 from sources.life.schedule import collect_schedule
+from sources.life.drama_details import enrich_schedule
 
 class LifeSource(BaseSource):
     """娱乐数据源 (电影/电视剧/综艺)"""
@@ -56,6 +57,7 @@ class LifeSource(BaseSource):
         # Keep optional daily collectors independent; failures preserve their own source times.
         netflix, netflix_status = collect_netflix(previous)
         schedule, schedule_status = collect_schedule(previous)
+        schedule = enrich_schedule(schedule, previous)
         payload.update(netflix)
         payload['tvSchedule'] = schedule
         source_status.update(netflix_status)

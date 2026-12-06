@@ -76,15 +76,16 @@ class ProgrammeTests(unittest.TestCase):
             calls.append((provider, date))
             return [{'id': f'{provider}:{date}', 'name': 'A', 'startsAt': date + 'T23:00+08:00', 'network': provider, 'region': provider}]
         schedule, _ = collect_schedule({}, fetcher=fetch, now=NOW)
-        self.assertEqual(len(calls), 129, 'December includes the preceding Monday and the US cross-date boundary')
+        self.assertEqual(len(calls), 141, 'five rolling weeks include the US cross-date boundary')
         calls.clear()
         repeated, _ = collect_schedule({'tvSchedule': schedule}, fetcher=fetch, now=NOW + timedelta(hours=1))
         self.assertEqual(calls, [])
         self.assertEqual(len(repeated['entries']), len(schedule['entries']))
-        collect_schedule({'tvSchedule': schedule}, fetcher=fetch, now=NOW + timedelta(hours=14))
-        self.assertEqual(len(calls), 0, 'already-collected month dates are reused across Beijing midnight')
+        midnight, _ = collect_schedule({'tvSchedule': schedule}, fetcher=fetch, now=NOW + timedelta(hours=14))
+        self.assertEqual(len(calls), 28, 'a new Monday extends the rolling calendar by one cached week')
+        self.assertTrue(all(date >= '2027-01-04' for _, date in calls), 'existing days are reused across midnight')
         calls.clear()
-        collect_schedule({'tvSchedule': schedule}, fetcher=fetch, now=NOW + timedelta(days=1))
+        collect_schedule({'tvSchedule': midnight}, fetcher=fetch, now=NOW + timedelta(days=1))
         self.assertEqual(len(calls), 29, 'only the near-term week needs a daily refresh')
         self.assertLessEqual(len(repeated['entries']), 1500)
 
@@ -92,7 +93,7 @@ class ProgrammeTests(unittest.TestCase):
         def fetch(provider, date):
             return [{'id':f'{provider}:{date}', 'name':'Drama', 'startsAt':date, 'region':provider, 'network':'SBS', 'intro':'Long text' * 1000, 'image':'https://static.tvmaze.com/poster.jpg'}]
         schedule, _ = collect_schedule({}, fetcher=fetch, now=NOW)
-        self.assertEqual(schedule['calendarRange'], ['2026-11-30','2026-12-31'])
+        self.assertEqual(schedule['calendarRange'], ['2026-11-30','2027-01-03'])
         self.assertTrue(any(item['startsAt']=='2026-12-31' for item in schedule['entries']))
         self.assertTrue(all('intro' not in item and 'image' not in item for item in schedule['entries']))
         january, _ = collect_schedule({'tvSchedule':schedule}, fetcher=fetch, now=datetime(2027,1,1,tzinfo=timezone.utc))
