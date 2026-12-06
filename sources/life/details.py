@@ -6,8 +6,9 @@ import time
 import requests
 
 from .catalog import clean, image_url
+from .localization import prefer_chinese
 
-FIELDS = ('image', 'intro', 'year', 'genres', 'creators', 'duration', 'detailUpdatedAt', 'detailAttemptedAt')
+FIELDS = ('image', 'intro', 'year', 'genres', 'creators', 'duration', 'originalName', 'aliases', 'actors', 'doubanRate', 'doubanRatingCount', 'detailUpdatedAt', 'detailAttemptedAt')
 
 
 def identity(item):
@@ -36,6 +37,9 @@ def parse_details(data):
         'intro': clean(data.get('intro'), 1100), 'year': clean(data.get('year'), 12),
         'genres': names(data.get('genres')), 'creators': names(data.get('directors') or data.get('author')),
         'duration': names(data.get('durations')),
+        'originalName': clean(data.get('original_title')), 'aliases': [clean(name) for name in (data.get('aka') or [])[:8]],
+        'actors': names(data.get('actors')), 'doubanRate': (data.get('rating') or {}).get('value') or '',
+        'doubanRatingCount': (data.get('rating') or {}).get('count') or '',
     }
 
 
@@ -91,7 +95,9 @@ def enrich_lists(data, previous, fetcher=fetch_details, budget=48):
             for item in targets[key]:
                 item['detailAttemptedAt'] = stamp
                 if result:
-                    item.update({field: value for field, value in result.items() if value})
+                    for field, value in result.items():
+                        if value:
+                            item[field] = prefer_chinese(item.get(field), value) if field in ('intro', 'creators', 'actors', 'genres', 'originalName') else value
                     item['detailUpdatedAt'] = stamp
     # Exact unambiguous title matching fills box-office posters without extra requests.
     by_name = {}
@@ -106,6 +112,8 @@ def enrich_lists(data, previous, fetcher=fetch_details, budget=48):
             matches = by_name.get(clean(item.get('name')), {})
             if not identity(item) and len(matches) == 1:
                 match = next(iter(matches.values()))
-                item.update({key: match[key] for key in FIELDS if match.get(key)})
+                for key in FIELDS:
+                    if match.get(key):
+                        item[key] = prefer_chinese(item.get(key),match[key]) if key in ('intro','creators','actors','genres') else match[key]
                 item['detailUrl'] = match.get('url', '')
     return data

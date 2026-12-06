@@ -12,6 +12,8 @@ from sources.life.details import enrich_lists
 from sources.life.netflix import collect_netflix
 from sources.life.schedule import collect_schedule
 from sources.life.drama_details import enrich_schedule
+from sources.life.rankings import collect_rankings
+from sources.life.metrics import collect_audience, attach_metrics
 
 class LifeSource(BaseSource):
     """娱乐数据源 (电影/电视剧/综艺)"""
@@ -51,15 +53,20 @@ class LifeSource(BaseSource):
     def collect_snapshot(self):
         """Collect once; the normal push job and snapshot-only verification share it."""
         data, source_status = self._reuse_recent_snapshot(self._get_combined_data())
+        previous = getattr(self, '_previous_life_payload', {})
+        extra, extra_status = collect_rankings(previous)
+        data.update(extra)
+        source_status.update(extra_status)
         data = enrich_lists(data, getattr(self, '_previous_life_payload', {}))
         payload = {remote: data.get(local, []) for local, remote in LIFE_FIELDS.items()}
-        previous = getattr(self, '_previous_life_payload', {})
+        payload.update({key: data[key] for key in extra})
         # Keep optional daily collectors independent; failures preserve their own source times.
         netflix, netflix_status = collect_netflix(previous)
         schedule, schedule_status = collect_schedule(previous)
         schedule = enrich_schedule(schedule, previous)
         payload.update(netflix)
         payload['tvSchedule'] = schedule
+        payload['audience'] = collect_audience(previous)
         source_status.update(netflix_status)
         source_status['tvSchedule'] = schedule_status
         payload.update({
@@ -71,7 +78,7 @@ class LifeSource(BaseSource):
             'tvCount': len(payload['tvList']), 'showCount': len(payload['showList']),
             'movieCount': len(payload['doubanList']), 'bookCount': len(payload['bookList']),
         })
-        return payload
+        return attach_metrics(payload)
     
     def _reuse_recent_snapshot(self, data):
         """Keep the last good list when a daily upstream briefly fails."""
@@ -146,6 +153,7 @@ class LifeSource(BaseSource):
                     'box': f"{int(float(row['实时票房']))}", # 万
                     'share': str(row['票房占比']).replace('%', ''),
                     'total': f"{round(float(row['累计票房'])/10000, 2)}", # 亿
+                    'totalUnit': '亿元', 'boxUnit': '万元',
                     'days': row['上映天数'], 'source': 'endata',
                 })
             return res
@@ -184,6 +192,7 @@ class LifeSource(BaseSource):
                     'box': current_match.group(1),
                     'share': '',
                     'total': total_match.group(1) if total_match else '',
+                    'totalUnit': '万元', 'boxUnit': '万元',
                     'days': '',
                     'source': 'national-movie-ranking',
                     'dataDate': data_date,
@@ -342,10 +351,25 @@ class LifeSource(BaseSource):
                     "type": " · ".join(part for part in details if part),
                     "source": "maoyan-web-heat",
                 })
-            return result
+            if result:
+                return result
         except Exception as exc:
             print(f"[Life] Maoyan Web Heat Error: {exc}")
-            return []
+        if series_type == 0:
+            try:
+                import requests
+                from bs4 import BeautifulSoup
+                response = requests.get('https://piaofang.maoyan.com/web-heat', headers={'User-Agent':'Mozilla/5.0'}, timeout=8)
+                response.raise_for_status(); response.encoding='utf-8'
+                result=[]
+                for row in BeautifulSoup(response.text,'html.parser').select('tr.body-row')[:10]:
+                    title=row.select_one('.video-name'); heat=row.select_one('.heat-num'); detail=row.select_one('.web-info')
+                    if title and heat and re.fullmatch(r'\d+(?:\.\d+)?',heat.get_text(strip=True)):
+                        result.append({'name':title.get_text(strip=True),'hot':heat.get_text(strip=True),'rate':'','type':detail.get_text(' ',strip=True) if detail else '', 'source':'maoyan-web-heat'})
+                return result
+            except (requests.RequestException,ValueError,TypeError):
+                return []
+        return []
 
     def _get_douban_collection(self, collection, referer):
         """Read a public Douban mobile collection as an independent fallback."""

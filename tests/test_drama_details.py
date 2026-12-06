@@ -94,3 +94,16 @@ class DramaDetailsTests(TestCase):
         self.assertEqual(queries,['示例剧'])
         self.assertEqual(result['titleSource'],'豆瓣')
         self.assertEqual(result['actors'],['主演甲'])
+
+    def test_verified_id_refresh_reuses_one_detail_request_and_keeps_chinese_fields(self):
+        old={**ORIGIN,'nameZh':'示例剧','doubanId':'123','originUpdatedAt':NOW.isoformat(),'intro':'中文简介','actors':['中文主演'],'genres':'剧情'}
+        calls=[]
+        def request(url,params=None):
+            calls.append(url)
+            return {**DETAIL,'intro':'Foreign introduction','actors':[{'name':'English Actor'}],'genres':['Drama'],'rating':{'value':8.3,'count':120}}
+        result=fetch_title(SEED,old,NOW,monotonic()+5,request)
+        self.assertEqual(len(calls),1)
+        self.assertEqual(result['intro'],'中文简介')
+        self.assertEqual(result['actors'],['中文主演'])
+        self.assertEqual(result['doubanRate'],8.3)
+        self.assertEqual(result['doubanRatingCount'],120)

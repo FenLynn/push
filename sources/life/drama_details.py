@@ -14,6 +14,7 @@ from bs4 import BeautifulSoup
 from .catalog import clean, image_url, public_url
 from .netflix import age_hours
 from .schedule import slot_name
+from .localization import is_chinese, prefer_chinese
 
 MAX_TITLES = 120
 # Verified initial matches; successful live/cache results always take precedence.
@@ -126,7 +127,11 @@ def fetch_title(seed, old, now, deadline, request=get_json):
         return result
     try:
         query = result.get('nameZh') if seed.get('region') == 'CN' else ''
-        match = search_match(query or result.get('originalName') or seed['name'], result, request, deadline)
+        if str(result.get('doubanId') or '').isdigit():
+            detail = request(f'https://m.douban.com/rexxar/api/v2/movie/{result["doubanId"]}')
+            match = (str(result['doubanId']), detail) if douban_match(detail, {**result, 'aliases': [*result.get('aliases', []), result.get('nameZh', '')]}) else None
+        else:
+            match = search_match(query or result.get('originalName') or seed['name'], result, request, deadline)
         if not match and seed.get('region') != 'CN' and key.startswith('tvmaze:') and monotonic() < deadline:
             if 'aliases' not in result:
                 aliases = request(f'https://api.tvmaze.com/shows/{key.split(":")[1]}/akas')
@@ -135,26 +140,31 @@ def fetch_title(seed, old, now, deadline, request=get_json):
             if query and monotonic() < deadline:
                 match = search_match(query, result, request, deadline)
         result['localizationAttemptedAt'] = stamp
+        result['doubanRatingAttemptedAt'] = stamp
         result['matchState'] = 'cached' if result.get('nameZh') else 'unmatched'
         if match:
             sid, detail = match
             name = clean(detail.get('title'))
-            if re.search(r'[\u4e00-\u9fff]', name):
+            if is_chinese(name):
                 result.update({
                     'nameZh': name, 'canonicalId': f'douban:{sid}', 'doubanId': sid,
                     'doubanUrl': f'https://movie.douban.com/subject/{sid}/',
                     'image': image_url((detail.get('pic') or {}).get('large')) or result.get('image', ''),
-                    'intro': clean(detail.get('intro'), 1100) or result.get('intro', ''),
-                    'actors': [clean(actor.get('name'), 60) for actor in detail.get('actors') or []][:6],
-                    'creators': ' / '.join(clean(actor.get('name'), 60) for actor in (detail.get('directors') or [])[:3]),
-                    'genres': ' / '.join(detail.get('genres') or [])[:140],
+                    'intro': prefer_chinese(result.get('intro'), clean(detail.get('intro'), 1100)),
+                    'actors': prefer_chinese(result.get('actors'), [clean(actor.get('name'), 60) for actor in detail.get('actors') or []][:6]),
+                    'creators': prefer_chinese(result.get('creators'), ' / '.join(clean(actor.get('name'), 60) for actor in (detail.get('directors') or [])[:3])),
+                    'genres': prefer_chinese(result.get('genres'), ' / '.join(detail.get('genres') or [])[:140]),
                     'year': clean(detail.get('year'), 10), 'matchState': 'matched',
                     'matchMethod': 'exact-alias-year' if result.get('year') else 'exact-alias-country',
                     'detailSource': '豆瓣', 'detailUpdatedAt': stamp,
                     'titleSource': '豆瓣',
+                    'aliases': list(dict.fromkeys([*result.get('aliases', []), clean(detail.get('original_title')), *[clean(name) for name in detail.get('aka') or []]]))[:12],
+                    'doubanRate': (detail.get('rating') or {}).get('value') or '',
+                    'doubanRatingCount': (detail.get('rating') or {}).get('count') or '', 'doubanRatingAt': stamp,
                 })
     except (requests.RequestException, ValueError, TypeError, KeyError):
         result['localizationAttemptedAt'] = stamp
+        result['doubanRatingAttemptedAt'] = stamp
         result['matchState'] = 'cached' if result.get('nameZh') else 'unavailable'
     return result
 
@@ -183,7 +193,7 @@ def enrich_schedule(schedule, previous, *, fetcher=fetch_title, now=None, budget
     for key, seed in seeds.items():
         info = catalog.get(key) or {}
         ttl = 30 * 24 if info.get('matchState') == 'matched' else 24 if info.get('matchState') in ('cached', 'unavailable') else 3 * 24
-        if age_hours(info.get('localizationAttemptedAt'), now) >= ttl:
+        if age_hours(info.get('localizationAttemptedAt'), now) >= ttl or info.get('doubanId') and age_hours(info.get('doubanRatingAttemptedAt'), now) >= 24:
             pending.append((key, seed))
     deadline = monotonic() + seconds
     def collect(row):
