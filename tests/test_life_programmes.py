@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import unittest
+from unittest.mock import patch
 import requests
 
 from sources.life.netflix import LISTS, parse_netflix_page, collect_netflix
@@ -75,14 +76,38 @@ class ProgrammeTests(unittest.TestCase):
             calls.append((provider, date))
             return [{'id': f'{provider}:{date}', 'name': 'A', 'startsAt': date + 'T23:00+08:00', 'network': provider, 'region': provider}]
         schedule, _ = collect_schedule({}, fetcher=fetch, now=NOW)
-        self.assertEqual(len(calls), 29)
+        self.assertEqual(len(calls), 129, 'December includes the preceding Monday and the US cross-date boundary')
         calls.clear()
         repeated, _ = collect_schedule({'tvSchedule': schedule}, fetcher=fetch, now=NOW + timedelta(hours=1))
         self.assertEqual(calls, [])
         self.assertEqual(len(repeated['entries']), len(schedule['entries']))
         collect_schedule({'tvSchedule': schedule}, fetcher=fetch, now=NOW + timedelta(hours=14))
-        self.assertEqual(len(calls), 4, 'next Beijing day needs only new provider dates')
-        self.assertLessEqual(len(repeated['entries']), 350)
+        self.assertEqual(len(calls), 0, 'already-collected month dates are reused across Beijing midnight')
+        calls.clear()
+        collect_schedule({'tvSchedule': schedule}, fetcher=fetch, now=NOW + timedelta(days=1))
+        self.assertEqual(len(calls), 29, 'only the near-term week needs a daily refresh')
+        self.assertLessEqual(len(repeated['entries']), 1500)
+
+    def test_calendar_keeps_actual_month_dates_without_large_description_fields(self):
+        def fetch(provider, date):
+            return [{'id':f'{provider}:{date}', 'name':'Drama', 'startsAt':date, 'region':provider, 'network':'SBS', 'intro':'Long text' * 1000, 'image':'https://static.tvmaze.com/poster.jpg'}]
+        schedule, _ = collect_schedule({}, fetcher=fetch, now=NOW)
+        self.assertEqual(schedule['calendarRange'], ['2026-11-30','2026-12-31'])
+        self.assertTrue(any(item['startsAt']=='2026-12-31' for item in schedule['entries']))
+        self.assertTrue(all('intro' not in item and 'image' not in item for item in schedule['entries']))
+        january, _ = collect_schedule({'tvSchedule':schedule}, fetcher=fetch, now=datetime(2027,1,1,tzinfo=timezone.utc))
+        self.assertTrue(any(item['startsAt']=='2026-12-06' for item in january['entries']), 'previous collected month stays available')
+
+    def test_entry_limit_prioritizes_current_week_without_claiming_complete_day_caches(self):
+        def fetch(provider, date):
+            return [{'id':f'{provider}:{date}', 'name':'Drama', 'startsAt':date, 'region':provider, 'network':'SBS'}]
+        with patch('sources.life.schedule.MAX_ENTRIES',8):
+            schedule, status = collect_schedule({},fetcher=fetch,now=NOW)
+        self.assertEqual(len(schedule['entries']),8)
+        self.assertTrue(all(item['startsAt'] in schedule['dates'] for item in schedule['entries']))
+        self.assertTrue(schedule['truncated'])
+        self.assertEqual(status['state'],'cached')
+        self.assertTrue(any(meta['state']=='cached' for meta in schedule['days'].values()))
 
 
 if __name__ == '__main__':

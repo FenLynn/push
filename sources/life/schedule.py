@@ -1,4 +1,4 @@
-"""Bounded seven-day episode snapshot; cached by provider/date, never polled by UI."""
+"""Bounded calendar episode snapshot; cached by provider/date, never polled by UI."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Lock
@@ -13,7 +13,8 @@ from sources.life.netflix import age_hours
 BJT = timezone(timedelta(hours=8))
 KST = timezone(timedelta(hours=9))
 PROVIDERS = ('KR', 'US', 'Netflix', 'MBC')
-MAX_ENTRIES = 350
+MAX_ENTRIES = 1500
+CALENDAR_FIELDS = ('id', 'name', 'startsAt', 'region', 'network', 'url', 'source', 'cacheKey')
 
 
 def slot_name(days):
@@ -129,8 +130,13 @@ def collect_schedule(previous, *, fetcher=fetch_day, now=None):
     now = now or datetime.now(timezone.utc)
     start = now.astimezone(BJT).date()
     dates = [(start + timedelta(days=offset)).isoformat() for offset in range(7)]
-    # US broadcasts can become tomorrow in Beijing: collect one local day before too.
-    tasks = [(provider, date) for provider in PROVIDERS for date in ([(start - timedelta(days=1)).isoformat()] + dates if provider == 'US' else dates)]
+    month_start = start.replace(day=1)
+    next_month = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+    # Include the Monday preceding this month so the first week stays complete.
+    range_start = month_start - timedelta(days=month_start.weekday())
+    range_end = max(next_month - timedelta(days=1), start + timedelta(days=6))
+    calendar_dates = [(range_start + timedelta(days=offset)).isoformat() for offset in range((range_end - range_start).days + 1)]
+    tasks = [(provider, date) for provider in PROVIDERS for date in ([(range_start - timedelta(days=1)).isoformat()] + calendar_dates if provider == 'US' else calendar_dates)]
     old = previous.get('tvSchedule') or {}
     old_entries = old.get('entries') or []
     old_meta = old.get('days') or {}
@@ -141,19 +147,24 @@ def collect_schedule(previous, *, fetcher=fetch_day, now=None):
         key = f'{provider}:{date}'
         meta = old_meta.get(key) or {}
         cached = [item for item in old_entries if item.get('cacheKey') == key]
-        if old.get('version') == 2 and meta.get('state') == 'fresh' and age_hours(meta.get('updatedAt'), now) < 20:
+        near = (start - timedelta(days=1) if provider == 'US' else start).isoformat() <= date <= dates[-1]
+        ttl = 20 if near else 7 * 24
+        if old.get('version') in (2, 3) and meta.get('state') == 'fresh' and age_hours(meta.get('updatedAt'), now) < ttl:
             return key, cached, meta
         try:
             items = fetcher(provider, date)
-            return key, [{**item, 'cacheKey': key} for item in items], {'state': 'fresh', 'updatedAt': stamp, 'attemptedAt': stamp}
+            return key, [{**{field: item[field] for field in CALENDAR_FIELDS if field in item}, 'cacheKey': key} for item in items], {'state': 'fresh', 'updatedAt': stamp, 'attemptedAt': stamp}
         except (requests.RequestException, ValueError, TypeError, KeyError):
-            valid = age_hours(meta.get('updatedAt'), now) <= 72
+            valid = age_hours(meta.get('updatedAt'), now) <= (72 if near else 14 * 24)
             return key, cached if valid else [], {**meta, 'state': 'cached' if valid else 'unavailable', 'attemptedAt': stamp}
 
-    entries, days = [], {}
+    # Retain at most the previous month's already-collected calendar, without refetching it.
+    retained_keys = {key for key in old_meta if (month_start - timedelta(days=32)).isoformat() <= key.split(':')[-1] < range_start.isoformat()}
+    entries = [{field: item[field] for field in CALENDAR_FIELDS if field in item} for item in old_entries if item.get('cacheKey') in retained_keys]
+    days = {key: old_meta[key] for key in retained_keys}
     with ThreadPoolExecutor(max_workers=3) as pool:
         for key, items, meta in pool.map(collect, tasks):
-            entries.extend(items)
+            entries.extend({field: item[field] for field in CALENDAR_FIELDS if field in item} for item in items)
             days[key] = meta
     # Official MBC data wins when the same network/time appears in the secondary feed.
     official_times = {item['startsAt'] for item in entries if item.get('source') == 'mbc'}
@@ -167,14 +178,20 @@ def collect_schedule(previous, *, fetcher=fetch_day, now=None):
             result.append(item)
     # Keep episode records for daily caches; the UI groups streaming season drops.
     if len(result) > MAX_ENTRIES:
+        # Keep the current week and upcoming dates before older cached history.
+        result.sort(key=lambda item: (
+            0 if item['startsAt'][:10] in dates else 1 if start.isoformat() <= item['startsAt'][:10] <= range_end.isoformat()
+            else 2 if item['startsAt'][:10] >= range_start.isoformat() else 3,
+            item['startsAt'], item['name']))
         for item in result[MAX_ENTRIES:]:
             days[item['cacheKey']]['state'] = 'cached'
-    result = result[:MAX_ENTRIES]
-    states = [meta.get('state') for meta in days.values()]
+    result = sorted(result[:MAX_ENTRIES], key=lambda item: (item['startsAt'], item['name']))
+    current_days = [days[f'{provider}:{date}'] for provider, date in tasks]
+    states = [meta.get('state') for meta in current_days]
     state = 'fresh' if all(value == 'fresh' for value in states) else 'cached' if result else 'unavailable'
-    updated = min((meta['updatedAt'] for meta in days.values() if meta.get('updatedAt')), default='')
+    updated = max((meta['updatedAt'] for meta in current_days if meta.get('updatedAt')), default='')
     info = {'source': 'tvmaze-mbc', 'sourceLabel': 'TVmaze · CC BY-SA / MBC 官方',
             'sourceUrl': 'https://www.tvmaze.com/', 'state': state, 'updatedAt': updated,
-            'attemptedAt': stamp, 'period': f'{dates[0]} — {dates[-1]} · 北京时间'}
-    return {'version': 2, 'dates': dates, 'entries': result, 'days': days, 'timezone': 'Asia/Shanghai',
+            'attemptedAt': stamp, 'period': f'{month_start:%Y年%m月} · 已公布排期'}
+    return {'version': 3, 'dates': dates, 'calendarRange': [range_start.isoformat(), range_end.isoformat()], 'entries': result, 'days': days, 'timezone': 'Asia/Shanghai',
             'truncated': len(entries) > MAX_ENTRIES}, info

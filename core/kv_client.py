@@ -71,6 +71,8 @@ class CloudflareKVClient:
                 proxies={'http': None, 'https': None}
             )
             if response.status_code == 200:
+                # put() always writes UTF-8; the values endpoint may omit charset.
+                response.encoding = 'utf-8'
                 return {'success': True, 'value': response.text}
             if response.status_code == 404:
                 return {'success': False, 'error': 'not found'}
