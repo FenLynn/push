@@ -92,6 +92,12 @@ def rating_metric(item, fallback_date=''):
     return [metric('douban','豆瓣评分',value,'/10','豆瓣',url,item.get('doubanRatingAt') or item.get('detailUpdatedAt') or fallback_date,basis=f"{item.get('doubanRatingCount')} 人评价" if item.get('doubanRatingCount') else '')]
 
 
+def imdb_metric(item):
+    value=number(item.get('imdbRating'));sid=item.get('imdbId') or ''
+    if not value or value>10 or not re.fullmatch(r'tt\d{7,10}',sid):return []
+    return [metric('imdb','IMDb 评分',value,'/10','IMDb',f'https://www.imdb.com/title/{sid}/',item.get('imdbRatingAt',''),item.get('imdbDataDate',''),f"全剧/影片评分 · {item.get('imdbVotes',0)} 人评价")]
+
+
 def attach_metrics(payload):
     status = payload.get('sourceStatus') or {}; schedule = payload.get('tvSchedule') or {}; catalog = schedule.get('catalog') or {}
     lists = {key:rows for key,rows in payload.items() if isinstance(rows,list)}
@@ -130,8 +136,8 @@ def attach_metrics(payload):
     heats = {normalized(item.get('name')):item for item in payload.get('tvList') or [] if item.get('hot') not in (None,'')}
     for key, rows in lists.items():
         for item in rows:
-            values = rating_metric(item)
-            if key == 'movieShowing' and (box := boxes.get(normalized(item.get('name')))):
+            values = rating_metric(item) + imdb_metric(item)
+            if key in ('movieShowing','doubanList','boxReal') and (box := boxes.get(normalized(item.get('name')))):
                 info = status.get('boxReal') or {}; source = info.get('sourceLabel') or '票房榜'
                 for field,label,unit in [('box','当日票房',box.get('boxUnit') or '万元'),('total','累计票房',box.get('totalUnit'))]:
                     value = number(box.get(field))
@@ -150,7 +156,7 @@ def attach_metrics(payload):
                 if candidate.get('doubanRate') and str(candidate.get('doubanRatingAt') or '') >= str(item.get('doubanRatingAt') or ''):
                     for field in ('doubanRate','doubanRatingCount','doubanRatingAt'):
                         if candidate.get(field): item[field]=candidate[field]
-        values = rating_metric(item)
+        values = rating_metric(item) + imdb_metric(item)
         region = item.get('countryCode'); names = [item.get('nameZh'),item.get('originalName'),*(item.get('aliases') or [])]
         names = {normalized(name) for name in names if name}
         networks = {normalized(row.get('network')) for row in schedule.get('entries') or [] if row.get('showKey')==key}

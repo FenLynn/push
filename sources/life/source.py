@@ -14,6 +14,7 @@ from sources.life.schedule import collect_schedule
 from sources.life.drama_details import enrich_schedule
 from sources.life.rankings import collect_rankings
 from sources.life.metrics import collect_audience, attach_metrics
+from sources.life.ratings import enrich_ratings
 
 class LifeSource(BaseSource):
     """娱乐数据源 (电影/电视剧/综艺)"""
@@ -78,7 +79,7 @@ class LifeSource(BaseSource):
             'tvCount': len(payload['tvList']), 'showCount': len(payload['showList']),
             'movieCount': len(payload['doubanList']), 'bookCount': len(payload['bookList']),
         })
-        return attach_metrics(payload)
+        return attach_metrics(enrich_ratings(payload, previous))
     
     def _reuse_recent_snapshot(self, data):
         """Keep the last good list when a daily upstream briefly fails."""

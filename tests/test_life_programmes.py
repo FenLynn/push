@@ -17,6 +17,10 @@ def ranking(with_views=False):
 
 
 class ProgrammeTests(unittest.TestCase):
+    def test_season_rows_reuse_official_series_title_link(self):
+        html=ranking().replace('Title 1</button>','Title 1: Season 2</button>')+'<div data-uia="top10-card"><span data-uia="top10-card-logo"><img alt="Title 1"></span><a data-uia="play-on-netflix-link" href="https://www.netflix.com/watch/12345678">Watch</a></div>'
+        self.assertEqual(parse_netflix_page(html,'netflixTvEnglish')[0][0]['url'],'https://www.netflix.com/title/12345678')
+
     def test_country_chart_does_not_invent_views_or_ratings(self):
         items, period = parse_netflix_page(ranking(), 'netflixTvKR')
         self.assertEqual(period, '2026-11-23 — 2026-11-29')

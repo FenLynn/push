@@ -57,7 +57,7 @@ def parse_netflix_page(html, key):
         cover = title.select_one('img[src]')
         name = clean(name.get_text(' ', strip=True))
         item = {'name': name, 'rank': int(rank.get_text()), 'source': 'netflix',
-                'period': period, 'url': public_url(cards.get(name) or ROOT + LISTS[key][1]),
+                'period': period, 'url': public_url(cards.get(name) or cards.get(re.sub(r':\s*(?:Season\s+\d+.*|Limited Series)\s*$','',name,flags=re.I)) or ROOT + LISTS[key][1]),
                 'image': image_url(cover.get('src')) if cover else '',
                 'weeks': number('weeks'), 'detail': LISTS[key][0]}
         # Country charts publish ranks/weeks, not views. Missing metrics stay missing.
@@ -98,10 +98,10 @@ def collect_netflix(previous, *, fetcher=fetch_page, now=None):
         meta = dict(old_meta.get(key) or {})
         old = previous.get(key) or []
         info = {'source': 'netflix', 'sourceLabel': f'Netflix · {label}', 'sourceUrl': ROOT + path}
-        if old and age_hours(meta.get('checkedAt'), now) < 20:
+        if old and meta.get('linkSchema') == 2 and age_hours(meta.get('checkedAt'), now) < 20:
             return key, old, {**status, **info}, meta
         headers = {}
-        if old:
+        if old and meta.get('linkSchema') == 2:
             if meta.get('ETag'):
                 headers['If-None-Match'] = meta['ETag']
             elif meta.get('Last-Modified'):
@@ -112,7 +112,7 @@ def collect_netflix(previous, *, fetcher=fetch_page, now=None):
                 if not old:
                     raise ValueError('304 without cached ranking')
                 return key, old, {**status, **info, 'state': 'fresh', 'attemptedAt': stamp}, {**meta, 'checkedAt': stamp}
-            return key, items, {**info, 'state': 'fresh', 'updatedAt': stamp, 'attemptedAt': stamp, 'period': period}, {**validators, 'checkedAt': stamp}
+            return key, items, {**info, 'state': 'fresh', 'updatedAt': stamp, 'attemptedAt': stamp, 'period': period}, {**validators, 'checkedAt': stamp, 'linkSchema':2}
         except (requests.RequestException, ValueError, TypeError, KeyError):
             cached = old if age_hours(status.get('updatedAt'), now) <= 14 * 24 else []
             return key, cached, {**status, **info, 'state': 'cached' if cached else 'unavailable',

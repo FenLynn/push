@@ -18,6 +18,12 @@
 
 公开来源：
 
+2026-12-06 列表评分补充：热映和热门电影清单直接显示当日/累计票房；电视剧、Netflix 列表区分豆瓣与 IMDb 评分。IMDb 使用官方非商业每日 ratings 数据，流式解压，仅保留本次已核实 ID 的评分与评价人数（最多 200 个），不下载 title.basics。压缩下载上限 16 MB、展开上限 100 MB、读取上限 40 秒，正常约 8.8 MB。20 小时内复用评分缓存，失败保留原时间、最多七天。
+
+Netflix 条目年份来自官方页面结构化信息，缓存 30 天；结合类型、标题和年份匹配，排除同名重拍。豆瓣按季核对，IMDb 明确标为全剧/影片评分，不能将 IMDb 全剧分当作 Netflix 某一季的分数。单次最多补查 32 个条目，首次最多 64 个，共用 85 秒预算、三个请求线程；未处理的条目优先补齐。无法核实或未评分时列表为“—”，不使用热度、观看次数或 TVmaze 评分替代。
+
+IMDb 数据仅用于个人非商业 Dashboard；说明与数据来源：https://data.imdb.com/non-commercial-datasets/ 。
+
 - https://m.douban.com/subject_collection/movie_weekly_best
 - https://m.douban.com/subject_collection/tv_chinese_best_weekly
 - https://m.douban.com/subject_collection/tv_global_best_weekly
