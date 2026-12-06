@@ -13,7 +13,7 @@ class LifeCatalogTests(unittest.TestCase):
     def test_snapshot_keeps_existing_push_summary_fields(self):
         source = LifeSource.__new__(LifeSource)
         data = {'tv_list': [{'name': 'A'}], 'show_list': [], 'douban_list': [], 'book_list': [{'name': 'B'}]}
-        with patch.object(source, '_get_combined_data', return_value={}), patch.object(source, '_reuse_recent_snapshot', return_value=(data, {})):
+        with patch.object(source, '_get_combined_data', return_value={}), patch.object(source, '_reuse_recent_snapshot', return_value=(data, {})), patch('sources.life.source.collect_netflix', return_value=({}, {})), patch('sources.life.source.collect_schedule', return_value=({}, {})):
             payload = source.collect_snapshot()
         self.assertEqual(payload['summary']['tvCount'], 1)
         self.assertEqual(payload['summary']['bookCount'], 1)

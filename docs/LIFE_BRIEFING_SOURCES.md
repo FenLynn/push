@@ -10,6 +10,10 @@
 | 年度票房 | 猫眼专业版年度榜 | AKShare 的艺恩票房；统一为亿元 |
 | 热门、高分电影 | 豆瓣网页 JSON | 对应豆瓣移动榜单 |
 | 新片榜 | 豆瓣电影 `/chart` | 最近成功快照 |
+| 正在热映、即将上映 | 豆瓣移动 `movie_showing` / `movie_soon` | 最近成功快照；保留上游上映日期 |
+| 韩剧、英美剧 | 豆瓣移动 `tv_korean` / `tv_american` | 最近成功快照；英美榜不等同于美国产地 |
+| Netflix 电影、剧集周榜 | Tudum 官方全球英语/非英语、韩国地区、美国地区当前周榜页面 | 各榜单独缓存；国家榜不提供观看次数，不补写 |
+| 七天追剧课表 | TVmaze 的韩国、美国、全球 Netflix 日程；MBC 官方首播剧集节目表 | 按源和日期缓存；KBS2/SBS/tvN/JTBC 等以 TVmaze 已公布条目为准 |
 | 剧集、综艺 | 猫眼专业版热度 | AKShare 艺恩，再到豆瓣；显示实际来源，不混称评分和热度 |
 | 月度热门图书 | 豆瓣读书 `/chart` | 最近成功快照；保留榜期和分类 |
 | 新书速递 | 豆瓣读书 `/latest` | 最近成功快照 |
@@ -24,6 +28,10 @@
 
 失败只沿用最后成功的数据，不能通过重新发布快照延长有效期。一般列表及演出缓存最多 3 天；年度票房、月度图书榜最多 14 天。缓存期间显示原采集时间；过期清空并显示暂未获取。某城市失败不覆盖其他城市的成功数据。
 
+Netflix 每次最多读取 8 个当前周榜页面，单页最多 2 MB，3 个并发；20 小时内复用已有结果，之后用 ETag/Last-Modified 条件验证（上游提供时）。不读取按国家分组的全部历史 TSV。页面明确显示榜期，失败最多保留 14 天，304 不改最后成功采集时间。全球榜显示实际周观看次数/小时，国家榜显示累计入榜周数。
+
+课表每次只取未来七天，按源和日期独立缓存 20 小时。包含美国前一个当地日期，以免漏掉北京时间今天的跨日节目；首次最多 29 个日程请求、3 个并发，相邻请求至少间隔 0.6 秒。最多保留 350 个剧集记录；空日程也缓存。失败沿用原日数据最多 72 小时，截断日期不标成完整缓存。节目时刻按上游带时区的时间换算为北京时间，日期型排期显示“时间待定”，不用数据源占位的中午时刻。MBC 明确标记的重播和非电视剧排除，同一频道同时刻优先官方节目表；Netflix 同日整季发布在前端合为一项。来源保留 TVmaze CC BY-SA 署名和 MBC 官方链接。
+
 ## 封面与简介
 
 榜单保留源站给出的 HTTPS 封面链接，秀动海报直接读取列表中的 Nuxt 字符串数据，不执行脚本。KV 仅存链接和有长度上限的文本，不下载或写入图片、Base64。网页只激活选中条目的图片；源站拒绝或链接失效时显示占位和来源入口，不会影响简介阅读。
@@ -35,7 +43,7 @@
 ## 验证和更新
 
 ```bash
-python -m unittest tests.test_life_catalog tests.test_life_details tests.test_dashboard_snapshot
+python -m pytest -q tests/test_life_catalog.py tests/test_life_details.py tests/test_life_programmes.py tests/test_dashboard_snapshot.py
 python scripts/refresh_life_snapshots.py --module all --output artifacts/life-verified.json
 ```
 

@@ -11,6 +11,8 @@ LIFE_FIELDS = {
     'douban_list': 'doubanList', 'douban_high_rate': 'doubanHighRate',
     'movie_new': 'movieNew', 'book_list': 'bookList',
     'book_monthly': 'bookMonthly', 'book_new': 'bookNew',
+    'movie_showing': 'movieShowing', 'movie_soon': 'movieSoon',
+    'tv_korean': 'tvKorean', 'tv_american': 'tvAmerican',
 }
 
 SOURCES = {
@@ -27,12 +29,17 @@ SOURCES = {
     'book_nonfiction': ('豆瓣 · 非虚构', 'https://m.douban.com/subject_collection/book_nonfiction'),
     'book_monthly': ('豆瓣 · 月度热门', 'https://book.douban.com/chart'),
     'book_new': ('豆瓣 · 新书速递', 'https://book.douban.com/latest'),
+    'movie_showing': ('豆瓣 · 正在热映', 'https://m.douban.com/subject_collection/movie_showing'),
+    'movie_soon': ('豆瓣 · 即将上映', 'https://m.douban.com/subject_collection/movie_soon'),
+    'tv_korean': ('豆瓣 · 韩剧', 'https://m.douban.com/subject_collection/tv_korean'),
+    'tv_american': ('豆瓣 · 英美剧', 'https://m.douban.com/subject_collection/tv_american'),
 }
 
 DEFAULT_SOURCE = dict(zip(LIFE_FIELDS.values(), [
     'national-movie-ranking', 'maoyan-yearly', 'tv_hot', 'show_hot',
     'movie_hot_gaia', 'movie_high_rate', 'movie_new', 'book_nonfiction',
     'book_monthly', 'book_new',
+    'movie_showing', 'movie_soon', 'tv_korean', 'tv_american',
 ]))
 
 
@@ -45,7 +52,9 @@ def public_url(value, base='https://book.douban.com/'):
     parsed = urlparse(url)
     if parsed.scheme != 'https' or parsed.username or parsed.password:
         return ''
-    if parsed.hostname not in {'book.douban.com', 'movie.douban.com', 'm.douban.com', 'www.douban.com', 'piaofang.maoyan.com'}:
+    if parsed.hostname not in {'book.douban.com', 'movie.douban.com', 'm.douban.com', 'www.douban.com', 'piaofang.maoyan.com',
+                               'www.netflix.com', 'www.tvmaze.com', 'schedule.kbs.co.kr', 'program.kbs.co.kr',
+                               'schedule.imbc.com', 'program.imbc.com'}:
         return ''
     return url
 
@@ -59,6 +68,7 @@ def image_url(value):
     host = (parsed.hostname or '').lower()
     return value if parsed.scheme == 'https' and not parsed.username and not parsed.password and (
         host.endswith('.doubanio.com') or host.endswith('.showstart.com') or host.endswith('.meituan.net')
+        or host in {'dnm.nflximg.net', 'occ-0-0.nflxso.net', 'static.tvmaze.com', 'img.imbc.com'}
     ) else ''
 
 

@@ -9,6 +9,8 @@ from core.template import TemplateEngine
 from core.dashboard_snapshot import export_dashboard_snapshot, load_dashboard_snapshot
 from sources.life.catalog import LIFE_FIELDS, source_info, parse_book_page, parse_movie_chart, public_url, box_in_yi, image_url
 from sources.life.details import enrich_lists
+from sources.life.netflix import collect_netflix
+from sources.life.schedule import collect_schedule
 
 class LifeSource(BaseSource):
     """娱乐数据源 (电影/电视剧/综艺)"""
@@ -50,6 +52,14 @@ class LifeSource(BaseSource):
         data, source_status = self._reuse_recent_snapshot(self._get_combined_data())
         data = enrich_lists(data, getattr(self, '_previous_life_payload', {}))
         payload = {remote: data.get(local, []) for local, remote in LIFE_FIELDS.items()}
+        previous = getattr(self, '_previous_life_payload', {})
+        # Keep optional daily collectors independent; failures preserve their own source times.
+        netflix, netflix_status = collect_netflix(previous)
+        schedule, schedule_status = collect_schedule(previous)
+        payload.update(netflix)
+        payload['tvSchedule'] = schedule
+        source_status.update(netflix_status)
+        source_status['tvSchedule'] = schedule_status
         payload.update({
             'schemaVersion': 2,
             'sourceStatus': source_status,
@@ -114,6 +124,8 @@ class LifeSource(BaseSource):
             'movie_new': self._get_catalog_page('movie_new', 'https://movie.douban.com/chart'),
             'book_monthly': self._get_catalog_page('book_monthly', 'https://book.douban.com/chart'),
             'book_new': self._get_catalog_page('book_new', 'https://book.douban.com/latest'),
+            **{key: self._get_douban_collection(key, 'https://m.douban.com/')
+               for key in ('movie_showing', 'movie_soon', 'tv_korean', 'tv_american')},
         }
     
     def _get_movie_realtime(self):
@@ -354,6 +366,8 @@ class LifeSource(BaseSource):
                 'ratingCount': (item.get('rating') or {}).get('count') or '',
                 'image': image_url((item.get('cover') or {}).get('url')),
                 'year': str(item.get('year') or ''),
+                'originalName': str(item.get('original_title') or '')[:180],
+                'releaseDate': str(item.get('release_date') or '')[:40],
             } for item in items[:10] if item.get('title')]
         except Exception as e:
             print(f"[Life] Douban collection {collection} Error: {e}")
