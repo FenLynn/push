@@ -14,14 +14,13 @@ on:
       - scripts/verify_chengdu_relay.py
       - scripts/configure_chengdu_relay.py
       - tests/test_chengdu_env.py
+      - tests/test_chengdu_evening_archive.py
       - .github/workflows/estate-core-kv.yml
   schedule:
-    # Extra snapshots at 17:17 / 19:17 / 21:17 / 23:17 / 00:17 Beijing,
-    # in addition to the existing 07:00 / 12:30 / 20:00 finance dispatches.
-    # The public republication is intermittent: sample the late-day window,
-    # not just after midnight. Cron can be delayed; never infer a source date.
-    # No D1 slot claim, only the existing single-writer KV collector.
-    - cron: '17 9,11,13,15,16 * * *'
+    # Exactly two routine Chengdu checks: 21:17 and 23:17 Beijing (UTC+8).
+    # Finance's shared national-source calls explicitly skip Chengdu.
+    # Cron can be delayed; always preserve the actual official source date.
+    - cron: '17 13,15 * * *'
   workflow_dispatch:
     inputs:
       source:
@@ -38,6 +37,11 @@ on:
         type: boolean
         default: false
   workflow_call:
+    inputs:
+      skip_chengdu:
+        description: Keep shared finance runs national-only; Chengdu has two evening checks
+        type: boolean
+        default: false
 concurrency:
   group: estate-core-kv-single-writer
   cancel-in-progress: false
@@ -55,7 +59,7 @@ jobs:
           env_text: ${{ secrets.PUSH_ENV_FILE }}
       # Workbook libraries are needed by the shared KV regression suite, not
       # by the Chengdu HTML collector itself.
-      - run: pip install requests==2.32.5 beautifulsoup4==4.14.3 python-dotenv==1.1.1 pypdf==6.3.0 pandas==2.2.3 openpyxl==3.1.5
+      - run: pip install requests==2.32.5 beautifulsoup4==4.14.3 python-dotenv==1.1.1 pypdf==6.3.0 pandas==2.2.3 openpyxl==3.1.5 PyYAML==6.0.3
       - run: |
           python -m unittest discover -s tests -p '*core_kv.py'
           python -m unittest discover -s tests -p 'test_chengdu*.py'
@@ -70,13 +74,14 @@ jobs:
         env:
           HISTORY: ${{ inputs.history && '--history' || '' }}
           SOURCE: ${{ github.event_name == 'schedule' && 'chengdu' || inputs.verify_relay && 'chengdu' || inputs.source || 'all' }}
-          VERIFY_RELAY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_relay }}
+          VERIFY_KV: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.verify_relay }}
+          SKIP_CHENGDU: ${{ inputs.skip_chengdu && '--skip-chengdu' || '' }}
         run: |
-          if [ "$VERIFY_RELAY" = "true" ]; then
-            python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY --output "$RUNNER_TEMP/chengdu-acceptance.json"
+          if [ "$VERIFY_KV" = "true" ]; then
+            python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY $SKIP_CHENGDU --output "$RUNNER_TEMP/chengdu-acceptance.json"
           else
-            python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY
+            python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY $SKIP_CHENGDU
           fi
       - name: Verify official source and dates in published KV
-        if: github.event_name == 'workflow_dispatch' && inputs.verify_relay
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.verify_relay
         run: python scripts/verify_chengdu_relay.py --check-kv --expected-audit "$RUNNER_TEMP/chengdu-acceptance.json"

@@ -25,9 +25,13 @@ def main():
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--history', action='store_true')
     parser.add_argument('--source', choices=['all', 'nbs', 'land', 'credit', 'chengdu'], default='all')
+    parser.add_argument('--skip-chengdu', action='store_true',
+                        help='Shared national-source workflow: leave Chengdu to its two evening checks')
     parser.add_argument('--output', help='Local public-data audit bundle, no credentials')
     parser.add_argument('--verified-index', help='Previously verified audit bundle: re-fetch missing NBS URLs, never import its values')
     args = parser.parse_args()
+    if args.skip_chengdu and args.source != 'all':
+        parser.error('--skip-chengdu is only valid with --source all')
     if args.dry_run:
         kv = MemoryKV()
     else:
@@ -38,6 +42,8 @@ def main():
     archive, client = EstateKVArchive(kv), EstateClient()
     report = {'storage': 'kv', 'dryRun': args.dry_run, 'sources': {}}
     sources = ['nbs', 'land', 'credit', 'chengdu'] if args.source == 'all' else [args.source]
+    if args.skip_chengdu:
+        sources.remove('chengdu')
     status_groups = STATUS_GROUPS
     for source in sources:
         count, error, channels = 0, None, None
