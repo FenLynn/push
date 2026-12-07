@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 from core.chengdu_public import PUBLIC_PAGE, RELAY_BASE, parse_chengdu
 from core.estate_core_sources import EstateKVArchive
 from core.macro_core_kv import MemoryKV
-from scripts.verify_chengdu_relay import verify_kv, verify_relay
+from scripts.verify_chengdu_relay import verify_kv, verify_relay, published_observations
 
 ROWS = [{'region_type': '全市', 'dated': '2026-12-06', 'spf_countnum': 34,
          'clf_countnum': 0, 'spf_area': 4023.41, 'clf_area': 0}]
@@ -61,6 +61,48 @@ class AcceptanceTests(unittest.TestCase):
                     verify_relay(session)
         fetch.assert_not_called()
         self.assertFalse(session.request.call_args.kwargs['allow_redirects'])
+
+    def bundle(self):
+        kv, records, date = self.archive()
+        archive = EstateKVArchive(kv)
+        archive.shard('estate_chengdu_transactions', 2026)
+        return {'report': {'storage': 'kv', 'dryRun': False, 'sources': {'chengdu': {
+            'releases': 1, 'error': None, 'channels': {'official': {
+                'status': 'ok', 'date': date, 'transport': 'vps_relay'}}}}},
+                'shards': archive.shards}, kv, records, date
+
+    def test_published_snapshot_is_exact_and_not_a_new_live_query(self):
+        bundle, kv, expected, date = self.bundle()
+        with patch('scripts.verify_chengdu_relay.fetch_chengdu', side_effect=AssertionError('must not requery intraday source')):
+            records, actual_date = published_observations(bundle)
+            verify_kv(kv, records, actual_date)
+        self.assertEqual(records, expected)
+        self.assertEqual(actual_date, date)
+
+    def test_dry_run_or_failed_or_direct_audit_cannot_pass_acceptance(self):
+        bundle, _, _, _ = self.bundle()
+        variants = []
+        for key, value in [('dryRun', True), ('storage', 'other')]:
+            changed = copy.deepcopy(bundle); changed['report'][key] = value; variants.append(changed)
+        changed = copy.deepcopy(bundle)
+        changed['report']['sources']['chengdu']['error'] = 'upstream failed'; variants.append(changed)
+        changed = copy.deepcopy(bundle)
+        changed['report']['sources']['chengdu']['channels']['official']['transport'] = 'direct'; variants.append(changed)
+        for changed in variants:
+            with self.assertRaisesRegex(ValueError, 'successful real'):
+                published_observations(changed)
+
+    def test_audit_rejects_missing_zero_fill_and_wrong_source(self):
+        bundle, _, _, date = self.bundle()
+        point = bundle['shards']['estate_chengdu_transactions:2026']['series'][
+            'estate.kvcore.estate_chengdu_transactions.newhome_count']['points'][date]
+        point['value'] = None
+        with self.assertRaisesRegex(ValueError, 'missing'):
+            published_observations(bundle)
+        point['value'] = 34
+        point['sourceUrl'] = 'https://other-source.example'
+        with self.assertRaisesRegex(ValueError, 'provenance mismatch'):
+            published_observations(bundle)
 
 
 if __name__ == '__main__':

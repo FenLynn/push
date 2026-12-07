@@ -33,6 +33,32 @@ def verify_relay(session):
     return records, date
 
 
+def published_observations(bundle):
+    """Compare the exact writer snapshot, not a later live/intraday request."""
+    report = bundle.get('report') or {}
+    source = (report.get('sources') or {}).get('chengdu') or {}
+    channel = (source.get('channels') or {}).get('official') or {}
+    if (report.get('storage') != 'kv' or report.get('dryRun') is not False
+            or source.get('error') or not source.get('releases')
+            or channel.get('status') != 'ok' or channel.get('transport') != 'vps_relay'):
+        raise ValueError('Acceptance requires a successful real VPS-to-KV publication audit')
+    date = dt.date.fromisoformat(channel.get('date') or '').isoformat()
+    shard = (bundle.get('shards') or {}).get('estate_chengdu_transactions:' + date[:4]) or {}
+    series = shard.get('series') or {}
+    fields = {'region_type': '全市', 'dated': date}
+    for field, metric, unit in [('spf_countnum', 'newhome_count', '套'),
+                                 ('clf_countnum', 'secondhand_count', '套'),
+                                 ('spf_area', 'newhome_area', '平方米'),
+                                 ('clf_area', 'secondhand_area', '平方米')]:
+        row = series.get('estate.kvcore.estate_chengdu_transactions.' + metric) or {}
+        point = (row.get('points') or {}).get(date) or {}
+        if (point.get('quality') != 'official' or point.get('sourceUrl') != PUBLIC_PAGE
+                or point.get('date') != date or row.get('unit') != unit or row.get('frequency') != 'daily'):
+            raise ValueError('Published audit scope/date/provenance mismatch: ' + metric)
+        fields[field] = point.get('value')
+    return parse_chengdu([fields], expected_date=date)
+
+
 def verify_kv(kv, records, date):
     from core.estate_core_sources import EstateKVArchive
     last_error = None
@@ -63,18 +89,27 @@ def verify_kv(kv, records, date):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--check-kv', action='store_true', help='Read back existing KV; never writes')
+    parser.add_argument('--expected-audit', help='Exact public-data audit written by this workflow collector')
     args = parser.parse_args()
+    if args.expected_audit and not args.check_kv:
+        parser.error('--expected-audit requires --check-kv')
     from dotenv import load_dotenv
     load_dotenv(Path(__file__).resolve().parents[1] / '.env')
     session = requests.Session()
     session.trust_env = False
     session.headers['User-Agent'] = 'Mozilla/5.0'
-    records, date = verify_relay(session)
+    if args.expected_audit:
+        if chengdu_relay_config() is None:
+            raise ValueError('Relay configuration is required for the end-to-end test')
+        records, date = published_observations(json.loads(Path(args.expected_audit).read_text(encoding='utf-8')))
+    else:
+        records, date = verify_relay(session)
     if args.check_kv:
         from core.kv_client import CloudflareKVClient
         verify_kv(CloudflareKVClient(timeout_seconds=30, direct=True), records, date)
     print(json.dumps({'ok': True, 'transport': 'vps_relay', 'scope': '全市住宅',
                       'sourceDate': date, 'sourceUrl': PUBLIC_PAGE, 'kvReadback': args.check_kv,
+                      'verificationBasis': 'published_audit' if args.expected_audit else 'live_source',
                       'values': {r['metric']: r['value'] for r in records}}, ensure_ascii=False))
 
 

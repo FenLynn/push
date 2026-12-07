@@ -10,6 +10,7 @@ on:
       - tests/test_estate_core_kv.py
       - tests/test_chengdu_public.py
       - tests/test_chengdu_relay.py
+      - tests/test_chengdu_relay_acceptance.py
       - scripts/verify_chengdu_relay.py
       - scripts/configure_chengdu_relay.py
       - tests/test_chengdu_env.py
@@ -69,7 +70,13 @@ jobs:
         env:
           HISTORY: ${{ inputs.history && '--history' || '' }}
           SOURCE: ${{ github.event_name == 'schedule' && 'chengdu' || inputs.verify_relay && 'chengdu' || inputs.source || 'all' }}
-        run: python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY
+          VERIFY_RELAY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_relay }}
+        run: |
+          if [ "$VERIFY_RELAY" = "true" ]; then
+            python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY --output "$RUNNER_TEMP/chengdu-acceptance.json"
+          else
+            python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY
+          fi
       - name: Verify official source and dates in published KV
         if: github.event_name == 'workflow_dispatch' && inputs.verify_relay
-        run: python scripts/verify_chengdu_relay.py --check-kv
+        run: python scripts/verify_chengdu_relay.py --check-kv --expected-audit "$RUNNER_TEMP/chengdu-acceptance.json"
