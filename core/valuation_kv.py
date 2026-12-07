@@ -55,6 +55,7 @@ class ValuationArchive:
         self.changed = 0
         self.operations = []
         self.replayable = True
+        self.replay_floor = self.now
 
     def read(self, key):
         result = self.kv.get(key)
@@ -164,7 +165,8 @@ class ValuationArchive:
         manifest['parts'] = copy.deepcopy(self.original['parts'])
         value = {'format': FORMAT, 'parentRevision': self.original.get('revision'),
                  'manifest': manifest, 'parts': self.parts, 'changed': self.changed,
-                 'operations': self.operations if self.replayable else None}
+                 'operations': self.operations if self.replayable else None,
+                 'replayFloor': self.replay_floor}
         path.write_bytes(gzip.compress(packed(value).encode(), mtime=0))
         return path
 
@@ -178,7 +180,8 @@ class ValuationArchive:
         if value['manifest'].get('format') != FORMAT or any(p.get('format') != FORMAT for p in value['parts'].values()):
             raise ValueError('Invalid temporary valuation staging')
         self.manifest, self.parts, self.changed = value['manifest'], value['parts'], value.get('changed', 0)
-        self.replayable = isinstance(value.get('operations'), list)
+        self.replayable = isinstance(value.get('operations'), list) and bool(value.get('replayFloor'))
+        self.replay_floor = value.get('replayFloor') or self.now
         self.operations = value.get('operations') or []
         return True
 
@@ -230,7 +233,9 @@ class ValuationArchive:
         fresh = type(self)(self.kv, now=self.now)
         if fresh.original.get('revision') != self.original.get('revision'):
             published = dt.datetime.fromisoformat(fresh.original.get('generatedAt', ''))
-            observed = dt.datetime.fromisoformat(self.now)
+            # A restored cache's older facts do not become newly observed merely
+            # because a new process resumed them. Protect the earliest vintage.
+            observed = dt.datetime.fromisoformat(self.replay_floor)
             if published.tzinfo is None or observed.tzinfo is None:
                 raise ValueError('Valuation replay requires explicit collection time zones')
             if published >= observed:
@@ -239,6 +244,7 @@ class ValuationArchive:
             if operation not in ('upsert', 'source_status', 'replace_monthly_snapshot'):
                 raise ValueError('Unknown valuation replay operation')
             getattr(fresh, operation)(*arguments)
+        fresh.replay_floor = self.replay_floor
         self.__dict__.update(fresh.__dict__)
         result = self.publish(write_budget, daily_write_budget)
         result['publicationConflictRetries'] = 1

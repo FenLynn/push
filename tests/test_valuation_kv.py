@@ -302,6 +302,23 @@ class ValuationTests(unittest.TestCase):
         self.assertEqual(kv.values, before)
         self.assertEqual(sleeps, [])
 
+    def test_resuming_cache_does_not_relabel_old_facts_as_new_observations(self):
+        kv = MemoryKV(); base = ValuationArchive(kv, '2026-12-07T00:00:00+00:00')
+        base.upsert('test', META, rows(1)); base.publish()
+        pending = ValuationArchive(kv, '2026-12-07T00:01:00+00:00')
+        pending.upsert('test', META, rows(10))
+        with tempfile.TemporaryDirectory() as folder:
+            pending.save_staging(folder)
+            resumed = ValuationArchive(kv, '2026-12-07T00:03:00+00:00')
+            self.assertTrue(resumed.restore_staging(folder))
+            self.assertEqual(resumed.replay_floor, '2026-12-07T00:01:00+00:00')
+            newer = ValuationArchive(kv, '2026-12-07T00:02:00+00:00')
+            newer.upsert('test', META, rows(20)); newer.publish()
+            before = dict(kv.values)
+            with self.assertRaisesRegex(RuntimeError, 'Newer/concurrent'):
+                resumed.publish_with_conflict_retry(sleep=lambda _: None)
+            self.assertEqual(kv.values, before)
+
     def test_publication_retry_keeps_monthly_snapshot_semantics_and_staged_facts(self):
         meta = json.loads(json.dumps(META)); meta['a1']['frequency'] = 'monthly'
         kv = MemoryKV(); base = ValuationArchive(kv, '2026-12-05T00:00:00+00:00')
