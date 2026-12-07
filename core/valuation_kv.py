@@ -157,8 +157,13 @@ class ValuationArchive:
         """Temporary CI retry cache, never a second public data backend."""
         path = Path(directory) / 'valuation-pending.json.gz'
         path.parent.mkdir(parents=True, exist_ok=True)
+        manifest = copy.deepcopy(self.manifest)
+        # publish() may have prepared hash references before a failed write.
+        # Retry staging must retain only the published parent's references;
+        # loaded bodies below will regenerate every pending immutable key.
+        manifest['parts'] = copy.deepcopy(self.original['parts'])
         value = {'format': FORMAT, 'parentRevision': self.original.get('revision'),
-                 'manifest': self.manifest, 'parts': self.parts, 'changed': self.changed,
+                 'manifest': manifest, 'parts': self.parts, 'changed': self.changed,
                  'operations': self.operations if self.replayable else None}
         path.write_bytes(gzip.compress(packed(value).encode(), mtime=0))
         return path

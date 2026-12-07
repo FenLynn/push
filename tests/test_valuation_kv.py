@@ -207,11 +207,15 @@ class ValuationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'manifest publication failed'):
                 a.publish()
             self.assertNotIn(KEY, kv.values)
+            # A report/cache refresh after failure must not mark prepared keys
+            # as already published and then skip staging them on the next run.
+            a.save_staging(directory)
             b = ValuationArchive(kv); self.assertTrue(b.restore_staging(directory))
             kv.quota = False; result = b.publish()
             self.assertEqual(result['partWrites'], 0)
             self.assertEqual(result['reusedParts'], 2)
             self.assertEqual(b.manifest['objects']['test:a1']['count'], 2)
+            self.assertTrue(all(ref['key'] in kv.values for ref in b.manifest['parts'].values()))
             self.assertFalse(ValuationArchive(kv).restore_staging(directory), 'A stale retry must not overwrite a newer manifest')
 
     def test_lossless_columnar_roundtrip_and_missing_values(self):
