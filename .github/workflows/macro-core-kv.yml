@@ -11,6 +11,7 @@ on:
       - core/long_market_history.py
       - core/market_native_recovery.py
       - scripts/collect_market_native.py
+      - scripts/run_valuation_update.py
       - scripts/collect_macro_core.py
       - scripts/backfill_macro_history.py
       - scripts/audit_macro_history.py
@@ -82,7 +83,7 @@ jobs:
       - name: Compact native daily valuations and bounded recent increments (KV only)
         id: valuations
         continue-on-error: true
-        run: python scripts/collect_valuation.py --write-budget 100 --daily-write-budget 150 --staging-dir artifacts/macro-history-staging/valuation --report artifacts/valuation-coverage.json
+        run: python scripts/run_valuation_update.py --write-budget 100 --daily-write-budget 150 --staging-dir artifacts/macro-history-staging/valuation --report artifacts/valuation-coverage.json
       - name: Restore complete hog weekly history first (KV only)
         id: pig
         continue-on-error: true
