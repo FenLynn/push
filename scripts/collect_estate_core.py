@@ -40,7 +40,7 @@ def main():
     sources = ['nbs', 'land', 'credit', 'chengdu'] if args.source == 'all' else [args.source]
     status_groups = STATUS_GROUPS
     for source in sources:
-        count, error = 0, None
+        count, error, channels = 0, None, None
         history = args.history or not any(s['group'] in status_groups[source] for s in archive.original['series'])
         try:
             releases = client.collect(source, history)
@@ -63,9 +63,13 @@ def main():
                 raise ValueError('No accepted official releases')
         except Exception as exc:
             error = (type(exc).__name__ + ': ' + str(exc)[-145:])[:180]
+            channels = getattr(exc, 'channels', None)
         for group in status_groups[source]:
             archive.source_status(group, error)
         report['sources'][source] = {'releases': count, 'status': 'retained' if error else 'ok', 'error': error}
+        if source == 'chengdu' and channels:
+            archive.manifest['sources']['estate_chengdu_transactions']['channels'] = channels
+            report['sources'][source]['channels'] = channels
         if source == 'chengdu' and not error:
             state = archive.manifest['sources']['estate_chengdu_transactions']
             state['channels'] = client.chengdu_channels

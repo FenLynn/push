@@ -1,13 +1,15 @@
 import copy
 import datetime as dt
+import io
+import json
 import unittest
 from unittest.mock import Mock, patch
 
 import requests
-from core.chengdu_public import fetch_chengdu, parse_chengdu, parse_public_backup, collect_chengdu, BACKUP_PAGE, CST
+from core.chengdu_public import fetch_chengdu, parse_chengdu, parse_public_backup, collect_chengdu, BACKUP_PAGE, CST, ChengduSourcesUnavailable
 from core.estate_core_sources import EstateKVArchive
 from core.macro_core_kv import MemoryKV
-from scripts.collect_estate_core import collection_exit_code
+from scripts.collect_estate_core import collection_exit_code, main
 
 NOW = dt.datetime(2024, 10, 2, 19, 0, tzinfo=CST)
 
@@ -89,9 +91,30 @@ class ChengduTests(unittest.TestCase):
     def test_both_channels_fail_explicitly_and_cached_failure_alerts(self):
         session = Mock(); session.get.return_value = Mock(text='<html>unavailable</html>')
         with patch('core.chengdu_public.fetch_chengdu', side_effect=ValueError('bad official response')):
-            with self.assertRaisesRegex(ValueError, 'sources unavailable'): collect_chengdu(session, NOW)
+            with self.assertRaisesRegex(ChengduSourcesUnavailable, 'sources unavailable') as error: collect_chengdu(session, NOW)
+        self.assertEqual(set(error.exception.channels), {'official', 'public_backup'})
+        self.assertTrue(all(channel['status'] == 'unavailable' for channel in error.exception.channels.values()))
         report = {'sources': {'chengdu': {'error': 'both failed'}}}
         self.assertEqual(collection_exit_code(report, {'series': [{'group': 'estate_chengdu_transactions', 'latest': {'value': 1}}]}), 1)
+
+    def test_empty_server_rendered_page_is_not_a_zero_observation(self):
+        html = page(count='0', area='0').replace('实时更新：2024-10-02 18:35', '')
+        html = html.replace('first_hand:second_hand:trade_apartment_cnt:trade_apartment_area:', '')
+        with self.assertRaisesRegex(ValueError, 'unpopulated page'):
+            parse_public_backup(html, NOW)
+
+    def test_failed_channels_are_published_as_failed_not_previous_success(self):
+        channels = {name: {'status': 'unavailable', 'error': 'TEST source unavailable'}
+                    for name in ('official', 'public_backup')}
+        out = io.StringIO()
+        with patch('sys.argv', ['collect_estate_core', '--dry-run', '--source', 'chengdu']), \
+             patch('scripts.collect_estate_core.EstateClient.collect', side_effect=ChengduSourcesUnavailable(channels)), \
+             patch('sys.stdout', out):
+            self.assertEqual(main(), 1)
+        report = json.loads(out.getvalue().splitlines()[-1])
+        self.assertEqual(report['sources']['chengdu']['channels'], channels)
+        self.assertEqual(report['sources']['chengdu']['status'], 'retained')
+        self.assertEqual(report['changed'], 0)
 
     def test_official_priority_newer_cutoff_and_revision_provenance(self):
         kv = MemoryKV(); archive = EstateKVArchive(kv)

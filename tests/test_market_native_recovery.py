@@ -15,6 +15,58 @@ from scripts.collect_market_native import ingest_native
 
 
 class NativeRecoveryTests(unittest.TestCase):
+    def test_reuses_native_funding_and_bond_kv_without_protected_http(self):
+        kv = MemoryKV()
+        funding = {'id': 'finance.fundflow.all.margin_balance', 'metric': 'margin_balance',
+                   'label': 'TEST balance', 'frequency': 'daily', 'unit': '亿元',
+                   'points': [['2026-12-03', 123.45], ['2026-12-04', 124.5]]}
+        kv.put('dashboard:funding:v1', json.dumps({'payload': {'version': 1, 'series': [funding]}}))
+        archive = MacroKVArchive(kv)
+        archive.ingest({'group': 'bond', 'url': 'https://datacenter.eastmoney.com/api/data/get',
+                        'source': 'TEST ONLY', 'schema': 'test', 'text': 'TEST ONLY',
+                        'publishedAt': None, 'publishedDate': None,
+                        'records': [{'metric': 'y10', 'label': 'TEST bond', 'unit': '%', 'frequency': 'daily',
+                                     'date': '2002-01-04', 'value': 3.1}]})
+        archive.publish()
+        client = MarketNativeClient(MacroKVArchive(kv))
+        with patch.object(client, 'get', side_effect=AssertionError('Protected HTTP must not be called')):
+            tail = client.stored_series(funding['id'], 'margin_balance', '亿元')
+            bond = client.stored_series('finance.kvcore.bond.y10', 'y10', '%')
+        self.assertEqual([p['value'] for p in tail['points']], [123.45, 124.5])
+        self.assertEqual([(p['date'], p['value']) for p in bond['points']], [('2002-01-04', 3.1)])
+        self.assertEqual(bond['points'][0]['sourceUrl'], 'https://datacenter.eastmoney.com/api/data/get')
+
+    def test_kv_reuse_rejects_monthly_units_duplicates_and_missing_history(self):
+        for changes in ({'frequency': 'monthly'}, {'unit': '元'}, {'metric': 'wrong'},
+                        {'points': [['2026-12-04', 1], ['2026-12-04', 2]]}, {'points': []}):
+            kv = MemoryKV()
+            meta = {'id': 'finance.fundflow.all.margin_buy', 'metric': 'margin_buy', 'unit': '亿元',
+                    'frequency': 'daily', 'points': [['2026-12-04', 1]], **changes}
+            kv.put('dashboard:funding:v1', json.dumps({'payload': {'version': 1, 'series': [meta]}}))
+            with self.assertRaises(ValueError):
+                MarketNativeClient(MacroKVArchive(kv)).stored_series(meta['id'], 'margin_buy', '亿元')
+        with self.assertRaisesRegex(ValueError, 'required'):
+            MarketNativeClient().stored_series('finance.kvcore.bond.y10', 'y10', '%')
+
+    def test_margin_collector_reads_kv_tail_not_dashboard_endpoint(self):
+        kv = MemoryKV()
+        series = [{'id': 'finance.fundflow.all.' + metric, 'metric': metric, 'label': metric,
+                   'frequency': 'daily', 'unit': '亿元', 'points': [['2026-12-04', value]]}
+                  for metric, value in [('margin_balance', 8), ('margin_buy', 4)]]
+        kv.put('dashboard:funding:v1', json.dumps({'payload': {'version': 1, 'series': series}}))
+        client = MarketNativeClient(MacroKVArchive(kv))
+        data = {'keys': [{'name': '融资买入额', 'unit': '元'}, {'name': '融资余额', 'unit': '元'}],
+                'values': {'2010-03-31': [1e8, 2e8]}}
+        def get(url):
+            self.assertTrue(url.startswith('https://cdn.jin10.com/'), url)
+            return json.dumps(data)
+        index = parse_daily([{'date': '2026-12-04', 'close': 3000}], 'date', 'close', 'sh_close', 'TEST', '点')
+        with patch.object(client, 'get', side_effect=get), patch.object(client, 'index_close', return_value=({}, index, 'https://proxy.finance.qq.com/test')):
+            releases = list(client.collect('margin'))
+        records = releases[0]['records']
+        self.assertEqual({r['date'] for r in records}, {'2010-03-31', '2026-12-04'})
+        self.assertEqual(next(r['value'] for r in records if r['date'] == '2026-12-04' and r['metric'] == 'margin_balance'), 8)
+
     def test_index_valuation_retains_index_identity_and_monthly_dates(self):
         client = MarketNativeClient()
         for symbol, (code, label) in INDEX_VALUATIONS.items():

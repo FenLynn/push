@@ -23,6 +23,8 @@ on:
       - tests/test_long_market_history.py
       - tests/test_macro_remaining.py
       - tests/test_market_native_recovery.py
+      - tests/test_finance_workflow_isolation.py
+      - .github/workflows/macro-core-kv.yml
   workflow_dispatch:
     inputs:
       source:
@@ -69,6 +71,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_long_market_history.py
       - run: python -m unittest discover -s tests -p test_macro_remaining.py
       - run: python -m unittest discover -s tests -p test_market_native_recovery.py
+      - run: python -m unittest discover -s tests -p test_finance_workflow_isolation.py
       - run: python -m unittest discover -s tests -p test_valuation_kv.py
       - uses: actions/cache/restore@v4
         id: history-cache
@@ -81,15 +84,23 @@ jobs:
         continue-on-error: true
         run: python scripts/collect_valuation.py --write-budget 100 --daily-write-budget 150 --staging-dir artifacts/macro-history-staging/valuation --report artifacts/valuation-coverage.json
       - name: Restore complete hog weekly history first (KV only)
+        id: pig
+        continue-on-error: true
         if: inputs.source != 'valuation'
         run: python scripts/collect_macro_core.py --source pig --backfill --report artifacts/macro-pig-history.json
       - name: Repair verified forex history and first OMO release (KV only)
+        id: remaining
+        continue-on-error: true
         if: inputs.source != 'valuation'
         run: python scripts/repair_macro_remaining.py --publish --report artifacts/macro-remaining-repair.json
       - name: Recover native market frequencies without expanding monthly averages
+        id: native
+        continue-on-error: true
         if: inputs.source != 'valuation'
         run: python scripts/collect_market_native.py --report artifacts/macro-native-recovery.json
       - name: Scan public histories once and resume a bounded publication batch
+        id: history
+        continue-on-error: true
         if: inputs.source != 'valuation'
         run: python scripts/backfill_macro_history.py --scan --publish --budget 2000 --report artifacts/macro-history-resume.json
       - uses: actions/cache/save@v4
@@ -98,9 +109,13 @@ jobs:
           path: artifacts/macro-history-staging
           key: macro-history-v2-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Resume verified historical staging before new collection (KV only)
+        id: staging
+        continue-on-error: true
         if: inputs.source != 'valuation'
         run: python scripts/recover_macro_staging.py --group materialprices --publish --report artifacts/market-staging-recovery.json
       - name: Incrementally collect official releases (KV only, no D1)
+        id: official
+        continue-on-error: true
         if: inputs.source != 'valuation'
         env:
           SOURCE: ${{ inputs.source || 'all' }}
@@ -119,6 +134,13 @@ jobs:
             artifacts/market-*.json
             artifacts/macro-*.json
             artifacts/valuation-*.json
-      - name: Report deferred valuation publication without blocking other collectors
-        if: steps.valuations.outcome == 'failure'
-        run: exit 1
+      - name: Report collection failures after independent sources complete
+        if: >-
+          !cancelled() &&
+          (steps.valuations.outcome == 'failure' || steps.pig.outcome == 'failure' ||
+           steps.remaining.outcome == 'failure' || steps.native.outcome == 'failure' ||
+           steps.history.outcome == 'failure' || steps.staging.outcome == 'failure' ||
+           steps.official.outcome == 'failure')
+        run: |
+          echo '::error::One or more collectors failed; healthy sources still ran and coverage reports were uploaded. See the failed source step and retained-data report.'
+          exit 1

@@ -43,7 +43,8 @@ def main():
         from core.kv_client import CloudflareKVClient
         load_dotenv(Path(__file__).resolve().parents[1] / '.env')
         kv = CloudflareKVClient(timeout_seconds=30, direct=True)
-    archive, client = MacroKVArchive(kv), MarketNativeClient()
+    archive = MacroKVArchive(kv)
+    client = MarketNativeClient(archive=archive)
     client.existing_commodity_rollup = any(r['id'] == 'finance.kvcore.commodity.close_monthly_archive' for r in archive.original['series'])
     report = {'mode': 'dry-run' if args.dry_run else 'kv-only', 'sources': {}}
     for source in SOURCES if args.source == 'all' else [args.source]:

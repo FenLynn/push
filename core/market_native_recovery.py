@@ -26,6 +26,7 @@ INDEX_VALUATIONS = {
 # compatibility/tests, but do not duplicate those five histories on every run.
 SOURCES = ['commodityindex', 'energyindex', 'commodity', 'sox', 'pigtapes', 'margin', 'marketpe', 'marketreview']
 PUBLIC = 'https://thisisatemplinkurlfortestverify.660415.xyz/api/finance/macro/series'
+FUNDING_SNAPSHOT_KEY = 'dashboard:funding:v1'
 SCHEMA = 'market-native-recovery-v1'
 
 
@@ -121,6 +122,62 @@ def same_day_equity_yield_spread(values, rates):
 class MarketNativeClient(LongMarketHistoryClient):
     hosts = LongMarketHistoryClient.hosts | {'stock2.finance.sina.com.cn', 'cdn.jin10.com',
         'query1.finance.yahoo.com', 'legulegu.com', 'proxy.finance.qq.com', 'thisisatemplinkurlfortestverify.660415.xyz'}
+
+    def __init__(self, archive=None):
+        super().__init__()
+        self.archive = archive
+        self.funding_snapshot = None
+
+    def stored_series(self, sid, metric, unit):
+        """Read already-authorized KV directly, never through the protected UI.
+
+        This is a read of the original snapshot/shards, not a new source, a
+        proxy, or an expansion of monthly data into daily observations.
+        """
+        if self.archive is None:
+            raise ValueError('An existing KV archive is required for native series reuse')
+        if sid.startswith('finance.fundflow.all.'):
+            if self.funding_snapshot is None:
+                self.funding_snapshot = self.archive.read(FUNDING_SNAPSHOT_KEY)
+            payload = (self.funding_snapshot or {}).get('payload') or {}
+            matches = [s for s in payload.get('series', []) if s.get('id') == sid]
+            if payload.get('version') != 1 or len(matches) != 1:
+                raise ValueError('Existing funding KV snapshot missing/ambiguous')
+            meta = matches[0]
+            points = []
+            for point in meta.get('points', []):
+                if not isinstance(point, list) or len(point) != 2:
+                    raise ValueError('Existing funding KV point contract changed')
+                points.append({'date': point[0], 'value': point[1], 'quality': meta.get('quality', 'derived')})
+        else:
+            matches = [s for s in self.archive.original['series'] if s.get('id') == sid]
+            if len(matches) != 1:
+                raise ValueError('Existing macro KV series missing/ambiguous')
+            meta = matches[0]
+            points = []
+            for ref in self.archive.original['parts'].values():
+                if ref['group'] != meta['group']:
+                    continue
+                shard = self.archive.shard(ref['group'], ref['year'])
+                stored = shard['series'].get(sid)
+                if stored:
+                    if any(stored.get(k) != meta.get(k) for k in ('frequency', 'unit', 'metric')):
+                        raise ValueError('Existing KV shard metadata mismatch')
+                    points.extend(stored.get('points', {}).values())
+            if len(points) != meta.get('count'):
+                raise ValueError('Existing KV daily history incomplete')
+        if meta.get('frequency') != 'daily' or meta.get('unit') != unit or meta.get('metric') != metric:
+            raise ValueError('Existing KV series unit/frequency/identity changed')
+        checked = {}
+        for point in points:
+            date, value = day(point['date']), number(point.get('value'))
+            if value is None or date in checked:
+                raise ValueError('Invalid/duplicate existing KV daily observation')
+            checked[date] = {**point, 'date': date, 'value': value}
+        if not checked:
+            raise ValueError('Existing KV daily series is empty')
+        return {'storage': 'kv', 'resolution': 'daily', 'series': {k: v for k, v in meta.items() if k != 'points'},
+                'points': [checked[date] for date in sorted(checked)]}
 
     def source_release(self, group, url, payload, records, source):
         return release(group, url, json.dumps(payload, ensure_ascii=False, separators=(',', ':')),
@@ -236,7 +293,7 @@ class MarketNativeClient(LongMarketHistoryClient):
             origins = {'sh': sh, 'sz': sz}
             for metric in ('margin_balance', 'margin_buy'):
                 url = PUBLIC + '?' + urlencode({'id': 'finance.fundflow.all.' + metric, 'from': '0001-01-01'})
-                payload = json.loads(self.get(url)); meta = payload.get('series', {})
+                payload = self.stored_series('finance.fundflow.all.' + metric, metric, '亿元'); meta = payload['series']
                 if payload.get('storage') != 'kv' or meta.get('frequency') != 'daily' or meta.get('unit') != '亿元' or meta.get('metric') != metric:
                     raise ValueError('Existing exchange tail must be native daily KV in the same unit')
                 origins[metric] = payload
@@ -263,7 +320,7 @@ class MarketNativeClient(LongMarketHistoryClient):
             data, records, url = self.index_close('000300.SS', 'csi300_close', '沪深300指数收盘')
             yield self.source_release('marketreview', url, data, records, '腾讯公开沪深300原始day日线（非复权字段）')
             url = PUBLIC + '?id=finance.kvcore.bond.y10'
-            bonds = json.loads(self.get(url))
+            bonds = self.stored_series('finance.kvcore.bond.y10', 'y10', '%')
             if bonds.get('storage') != 'kv' or bonds.get('resolution') != 'daily':
                 raise ValueError('Native bond history must be an existing daily KV sequence')
             rates = {p['date']: p['value'] for p in bonds['points']}

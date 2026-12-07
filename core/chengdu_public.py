@@ -18,6 +18,13 @@ BACKUP_PAGE = 'https://www.cdgoufang.com/'
 CST = dt.timezone(dt.timedelta(hours=8))
 
 
+class ChengduSourcesUnavailable(ValueError):
+    def __init__(self, channels):
+        self.channels = channels
+        super().__init__('Chengdu sources unavailable: ' + '; '.join(
+            f'{key}: {value["error"]}' for key, value in channels.items()))
+
+
 def fetch_chengdu(session, date=None):
     # An explicit date is a historical request, not permission to relabel the
     # gateway's latest snapshot. The public endpoint currently ignores it.
@@ -91,11 +98,11 @@ def parse_public_backup(html, now=None):
     card = soup.select_one('.home-header .card')
     if not card or '数据来源于成都市城乡房产管理局' not in card.get_text('', strip=True):
         raise ValueError('Chengdu backup attribution/structure changed')
-    if not all(field in html for field in ('first_hand:', 'second_hand:', 'trade_apartment_cnt:', 'trade_apartment_area:')):
-        raise ValueError('Chengdu backup residential field contract changed')
     stamps = re.findall(r'实时更新[：:]\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})', card.get_text(' ', strip=True))
     if len(stamps) != 1:
-        raise ValueError('Chengdu backup timestamp missing/ambiguous')
+        raise ValueError('Chengdu backup timestamp missing/ambiguous; unpopulated page and placeholder zeros are not observations')
+    if not all(field in html for field in ('first_hand:', 'second_hand:', 'trade_apartment_cnt:', 'trade_apartment_area:')):
+        raise ValueError('Chengdu backup residential field contract changed')
     observed = dt.datetime.strptime(stamps[0], '%Y-%m-%d %H:%M').replace(tzinfo=CST)
     if observed > now + dt.timedelta(minutes=5) or now - observed > dt.timedelta(hours=48):
         raise ValueError('Chengdu backup timestamp stale/future')
@@ -191,5 +198,5 @@ def collect_chengdu(session, now=None):
         except (requests.RequestException, ValueError, TypeError) as exc:
             channels['public_backup'] = {'status': 'unavailable', 'error': type(exc).__name__ + ': ' + str(exc)[-140:]}
     if not releases:
-        raise ValueError('Chengdu sources unavailable: ' + '; '.join(f'{key}: {value["error"]}' for key, value in channels.items()))
+        raise ChengduSourcesUnavailable(channels)
     return releases, channels
