@@ -178,12 +178,13 @@ def main():
             archive.source_status('legu_sh000001', exc); errors['legu_sh000001'] = str(exc)[:200]
     staging = archive.save_staging(args.staging_dir) if args.staging_dir else None
     try:
-        result = archive.publish(write_budget=args.write_budget, daily_write_budget=args.daily_write_budget)
+        result = archive.publish_with_conflict_retry(write_budget=args.write_budget, daily_write_budget=args.daily_write_budget)
         if staging:
             staging.unlink(missing_ok=True)
     except Exception as exc:
         if not staging:
             raise
+        staging = archive.save_staging(args.staging_dir)
         errors['publication'] = str(exc)[:250]
         result = {'storage': 'kv', 'status': 'publication_pending', 'objects': len(archive.manifest['objects']),
                   'retainedPreviousManifest': True, 'retryStagingBytes': staging.stat().st_size}

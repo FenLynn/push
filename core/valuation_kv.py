@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import re
+import time
 from pathlib import Path
 
 KEY = 'dashboard:valuation:v1'
@@ -52,6 +53,8 @@ class ValuationArchive:
         self.manifest = copy.deepcopy(self.original)
         self.parts = {}
         self.changed = 0
+        self.operations = []
+        self.replayable = True
 
     def read(self, key):
         result = self.kv.get(key)
@@ -73,6 +76,7 @@ class ValuationArchive:
         return self.parts[identity]
 
     def upsert(self, source, objects, rows):
+        rows = list(rows)
         if not re.fullmatch(r'[a-z][a-z0-9_]{1,40}', source):
             raise ValueError('Invalid valuation source')
         prepared = {}
@@ -117,11 +121,13 @@ class ValuationArchive:
             self.manifest['objects'][identity] = {**meta, 'bounds': bounds, 'latest': latest,
                 'firstDate': min(v['first'] for v in bounds.values()), 'lastDate': max(v['last'] for v in bounds.values()),
                 'count': sum(v['count'] for v in bounds.values())}
+        self.operations.append(('upsert', copy.deepcopy([source, objects, rows])))
 
     def source_status(self, source, error=None):
         old = self.manifest['sources'].get(source, {})
         self.manifest['sources'][source] = {'checkedAt': self.now, 'lastSuccessAt': old.get('lastSuccessAt') if error else self.now,
             'status': 'retained' if error else 'ok', 'error': str(error)[:180] if error else None}
+        self.operations.append(('source_status', [source, str(error) if error else None]))
 
     def null_dates(self, source, code, metric, before):
         """Read only periods with recorded nulls; never rescan frozen good years.
@@ -152,7 +158,8 @@ class ValuationArchive:
         path = Path(directory) / 'valuation-pending.json.gz'
         path.parent.mkdir(parents=True, exist_ok=True)
         value = {'format': FORMAT, 'parentRevision': self.original.get('revision'),
-                 'manifest': self.manifest, 'parts': self.parts, 'changed': self.changed}
+                 'manifest': self.manifest, 'parts': self.parts, 'changed': self.changed,
+                 'operations': self.operations if self.replayable else None}
         path.write_bytes(gzip.compress(packed(value).encode(), mtime=0))
         return path
 
@@ -166,6 +173,8 @@ class ValuationArchive:
         if value['manifest'].get('format') != FORMAT or any(p.get('format') != FORMAT for p in value['parts'].values()):
             raise ValueError('Invalid temporary valuation staging')
         self.manifest, self.parts, self.changed = value['manifest'], value['parts'], value.get('changed', 0)
+        self.replayable = isinstance(value.get('operations'), list)
+        self.operations = value.get('operations') or []
         return True
 
     def replace_monthly_snapshot(self, source, objects, rows):
@@ -174,6 +183,7 @@ class ValuationArchive:
         Reconcile its full verified snapshot instead of accumulating one point
         per collection day and then calling the mixed sample monthly history.
         """
+        operation_count = len(self.operations)
         incoming = {code: {r['date'] for r in rows if r['code'] == code} for code in objects}
         for code, meta in objects.items():
             old = self.manifest['objects'].get(source + ':' + code)
@@ -195,6 +205,39 @@ class ValuationArchive:
                     body['columns'] = {k: [v[i] for i in keep] for k, v in body['columns'].items()}
                     part['objects'][code] = encode(body)
         self.upsert(source, objects, rows)
+        self.operations[operation_count:] = [('replace_monthly_snapshot', copy.deepcopy([source, objects, rows]))]
+
+    def publish_with_conflict_retry(self, write_budget=100, daily_write_budget=150, sleep=None):
+        """Replay verified facts once onto an older predecessor's manifest.
+
+        The serialized queue can initially read stale KV. No source is fetched
+        again, and a snapshot collected concurrently/later is never overwritten.
+        """
+        try:
+            return self.publish(write_budget, daily_write_budget)
+        except RuntimeError as exc:
+            if str(exc) != 'Concurrent valuation writer; previous manifest retained':
+                raise
+        if not self.replayable:
+            raise RuntimeError('Legacy valuation staging cannot be safely rebased; previous manifest retained')
+        print('Valuation predecessor became visible; retrying KV publication once after 20 seconds using already-verified observations, without source requests.', flush=True)
+        (sleep or time.sleep)(20)
+        fresh = type(self)(self.kv, now=self.now)
+        if fresh.original.get('revision') != self.original.get('revision'):
+            published = dt.datetime.fromisoformat(fresh.original.get('generatedAt', ''))
+            observed = dt.datetime.fromisoformat(self.now)
+            if published.tzinfo is None or observed.tzinfo is None:
+                raise ValueError('Valuation replay requires explicit collection time zones')
+            if published >= observed:
+                raise RuntimeError('Newer/concurrent valuation snapshot; refusing stale observation replay')
+        for operation, arguments in self.operations:
+            if operation not in ('upsert', 'source_status', 'replace_monthly_snapshot'):
+                raise ValueError('Unknown valuation replay operation')
+            getattr(fresh, operation)(*arguments)
+        self.__dict__.update(fresh.__dict__)
+        result = self.publish(write_budget, daily_write_budget)
+        result['publicationConflictRetries'] = 1
+        return result
 
     def compact_closed_years(self):
         groups = {}
@@ -226,7 +269,12 @@ class ValuationArchive:
     def publish(self, write_budget=100, daily_write_budget=150):
         if not 1 <= write_budget <= 1000 or not 1 <= daily_write_budget <= 1000:
             raise ValueError('Valuation write budgets must be between 1 and 1000')
-        self.compact_closed_years()
+        operation_count = len(self.operations)
+        try:
+            self.compact_closed_years()
+        finally:
+            # Compaction is maintenance, not an independently observed fact.
+            del self.operations[operation_count:]
         pending = {}
         for identity, part in self.parts.items():
             checksum = digest(part)

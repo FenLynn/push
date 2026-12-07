@@ -2,6 +2,7 @@ import datetime as dt
 import json
 import unittest
 import tempfile
+from unittest.mock import patch
 from core.macro_core_kv import MemoryKV
 from core.valuation_kv import ValuationArchive, KEY, PREFIX, BUDGET_KEY, encode, decode, packed
 from core.valuation_sources import parse_industries, parse_csi_history, parse_funddb_chinext, parse_funddb_history, ValuationClient
@@ -254,6 +255,83 @@ class ValuationTests(unittest.TestCase):
         b.upsert('test', META, rows(14))
         with self.assertRaisesRegex(RuntimeError, 'Concurrent'): b.publish()
         self.assertEqual(kv.values[KEY], prior)
+
+    def test_late_predecessor_visibility_replays_verified_facts_without_refetch(self):
+        kv = MemoryKV()
+        base = ValuationArchive(kv, '2026-12-07T00:00:00+00:00')
+        base.upsert('test', META, rows(date='2026-12-01')); base.publish()
+        stale = ValuationArchive(kv, '2026-12-07T00:02:00+00:00')
+        predecessor = ValuationArchive(kv, '2026-12-07T00:01:00+00:00')
+        predecessor.upsert('test', META, rows(20, '2026-12-03')); predecessor.publish()
+        observed = rows(30, '2026-12-04')
+        stale.upsert('test', META, observed); stale.source_status('test')
+        observed[0]['values']['pe_ttm'] = 999  # Caller mutation is not a verified fact.
+        sleeps = []
+        with patch('core.valuation_sources.ValuationClient', side_effect=AssertionError('No source fetch on a publication retry')):
+            result = stale.publish_with_conflict_retry(sleep=sleeps.append)
+        body = decode(stale.part('test', '2026-12')['objects']['a1'])
+        self.assertEqual(body['dates'], ['2026-12-01', '2026-12-03', '2026-12-04'])
+        self.assertEqual(body['columns']['pe_ttm'], [12.1234567890123, 20, 30])
+        self.assertEqual(sleeps, [20])
+        self.assertEqual(result['publicationConflictRetries'], 1)
+        self.assertEqual(stale.manifest['sources']['test']['lastSuccessAt'], '2026-12-07T00:02:00+00:00')
+
+    def test_conflict_retry_never_overwrites_a_newer_concurrent_snapshot(self):
+        kv = MemoryKV(); stale = ValuationArchive(kv, '2026-12-07T00:01:00+00:00')
+        stale.upsert('test', META, rows(10))
+        newer = ValuationArchive(kv, '2026-12-07T00:02:00+00:00')
+        newer.upsert('test', META, rows(20)); newer.publish()
+        before = dict(kv.values)
+        with self.assertRaisesRegex(RuntimeError, 'Newer/concurrent'):
+            stale.publish_with_conflict_retry(sleep=lambda _: None)
+        self.assertEqual(kv.values, before)
+
+    def test_legacy_staging_without_verified_operations_cannot_be_rebased(self):
+        kv = MemoryKV(); stale = ValuationArchive(kv, '2026-12-07T00:02:00+00:00')
+        stale.upsert('test', META, rows(10)); stale.replayable = False
+        predecessor = ValuationArchive(kv, '2026-12-07T00:01:00+00:00')
+        predecessor.upsert('test', META, rows(20)); predecessor.publish()
+        before = dict(kv.values)
+        sleeps = []
+        with self.assertRaisesRegex(RuntimeError, 'Legacy valuation staging'):
+            stale.publish_with_conflict_retry(sleep=sleeps.append)
+        self.assertEqual(kv.values, before)
+        self.assertEqual(sleeps, [])
+
+    def test_publication_retry_keeps_monthly_snapshot_semantics_and_staged_facts(self):
+        meta = json.loads(json.dumps(META)); meta['a1']['frequency'] = 'monthly'
+        kv = MemoryKV(); base = ValuationArchive(kv, '2026-12-05T00:00:00+00:00')
+        base.replace_monthly_snapshot('test', meta, rows(date='2026-11-30') + rows()); base.publish()
+        stale = ValuationArchive(kv, '2026-12-08T00:00:00+00:00')
+        stale.replace_monthly_snapshot('test', meta, rows(date='2026-11-30') + rows(30, '2026-12-08'))
+        with tempfile.TemporaryDirectory() as folder:
+            stale.save_staging(folder)
+            restored = ValuationArchive(kv, now=stale.now)
+            self.assertTrue(restored.restore_staging(folder))
+            predecessor = ValuationArchive(kv, '2026-12-07T00:00:00+00:00')
+            predecessor.replace_monthly_snapshot('test', meta, rows(date='2026-11-30') + rows(20, '2026-12-07'))
+            predecessor.publish()
+            restored.publish_with_conflict_retry(sleep=lambda _: None)
+        body = decode(restored.part('test', '2026-12')['objects']['a1'])
+        self.assertEqual(body['dates'], ['2026-12-08'])
+        self.assertEqual(body['columns']['pe_ttm'], [30])
+        self.assertEqual(restored.manifest['objects']['test:a1']['count'], 2)
+
+    def test_publication_retry_does_not_retry_quota_or_a_second_conflict(self):
+        a = ValuationArchive(MemoryKV())
+        for error in ('Valuation write budget deferred', 'Valuation KV read failed', 'HTTP 403'):
+            with patch.object(ValuationArchive, 'publish', side_effect=RuntimeError(error)) as publish:
+                sleeps = []
+                with self.assertRaisesRegex(RuntimeError, error):
+                    a.publish_with_conflict_retry(sleep=sleeps.append)
+                self.assertEqual(publish.call_count, 1)
+                self.assertEqual(sleeps, [])
+        with patch.object(ValuationArchive, 'publish', side_effect=RuntimeError('Concurrent valuation writer; previous manifest retained')) as publish:
+            sleeps = []
+            with self.assertRaisesRegex(RuntimeError, 'Concurrent'):
+                a.publish_with_conflict_retry(sleep=sleeps.append)
+            self.assertEqual(publish.call_count, 2)
+            self.assertEqual(sleeps, [20])
 
     def test_invalid_definition_values_and_duplicate_dates_are_rejected(self):
         a = ValuationArchive(MemoryKV())
