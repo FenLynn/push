@@ -28,7 +28,7 @@ class EveningArchiveTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         workflow = yaml.safe_load((root / '.github/workflows/estate-core-kv.yml').read_text(encoding='utf-8'))
         events = workflow.get('on', workflow.get(True))
-        self.assertEqual(events['schedule'], [{'cron': '17 13,15 * * *'}])
+        self.assertEqual(events['schedule'], [{'cron': '17 13 * * *'}, {'cron': '17 15 * * *'}])
         self.assertFalse(workflow['concurrency']['cancel-in-progress'])
         self.assertIn('skip_chengdu', events['workflow_call']['inputs'])
         steps = workflow['jobs']['collect']['steps']

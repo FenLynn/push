@@ -1,4 +1,5 @@
 name: "Estate: official history in KV"
+run-name: ${{ inputs.nightly_slot && format('Chengdu nightly {0}', inputs.nightly_slot) || 'Estate official KV' }}
 on:
   push:
     branches: [main]
@@ -15,12 +16,15 @@ on:
       - scripts/configure_chengdu_relay.py
       - tests/test_chengdu_env.py
       - tests/test_chengdu_evening_archive.py
+      - scripts/chengdu_nightly_slot.py
+      - tests/test_chengdu_nightly_slot.py
       - .github/workflows/estate-core-kv.yml
   schedule:
     # Exactly two routine Chengdu checks: 21:17 and 23:17 Beijing (UTC+8).
     # Finance's shared national-source calls explicitly skip Chengdu.
     # Cron can be delayed; always preserve the actual official source date.
-    - cron: '17 13,15 * * *'
+    - cron: '17 13 * * *'
+    - cron: '17 15 * * *'
   workflow_dispatch:
     inputs:
       source:
@@ -36,6 +40,10 @@ on:
         description: Verify relay guards and official observations, then read back KV
         type: boolean
         default: false
+      nightly_slot:
+        description: 'VPS fallback only: Beijing YYYY-MM-DD/21 or /23; leave empty for diagnostics'
+        type: string
+        default: ''
   workflow_call:
     inputs:
       skip_chengdu:
@@ -49,6 +57,9 @@ jobs:
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      CHENGDU_NIGHTLY_SLOT: ${{ inputs.nightly_slot || '' }}
+      CHENGDU_SCHEDULE: ${{ github.event.schedule || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -63,18 +74,23 @@ jobs:
       - run: |
           python -m unittest discover -s tests -p '*core_kv.py'
           python -m unittest discover -s tests -p 'test_chengdu*.py'
+      - name: Skip an already verified evening slot (same serialized KV writer)
+        id: nightly
+        run: python scripts/chengdu_nightly_slot.py
       - name: Resolve Chengdu credential from Actions Secret or PUSH_ENV_FILE
+        if: steps.nightly.outputs.needed == 'true'
         env:
           CHENGDU_RELAY_SECRET: ${{ secrets.CHENGDU_RELAY_SECRET }}
         run: python scripts/configure_chengdu_relay.py
       - name: Verify live Chengdu relay before KV publication
-        if: github.event_name == 'workflow_dispatch' && inputs.verify_relay
+        if: steps.nightly.outputs.needed == 'true' && github.event_name == 'workflow_dispatch' && inputs.verify_relay
         run: python scripts/verify_chengdu_relay.py
       - name: Official releases to immutable KV shards (no database)
+        if: steps.nightly.outputs.needed == 'true'
         env:
           HISTORY: ${{ inputs.history && '--history' || '' }}
-          SOURCE: ${{ github.event_name == 'schedule' && 'chengdu' || inputs.verify_relay && 'chengdu' || inputs.source || 'all' }}
-          VERIFY_KV: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.verify_relay }}
+          SOURCE: ${{ (github.event_name == 'schedule' || inputs.nightly_slot || inputs.verify_relay) && 'chengdu' || inputs.source || 'all' }}
+          VERIFY_KV: ${{ github.event_name == 'schedule' || inputs.nightly_slot != '' && inputs.nightly_slot != null || github.event_name == 'workflow_dispatch' && inputs.verify_relay }}
           SKIP_CHENGDU: ${{ inputs.skip_chengdu && '--skip-chengdu' || '' }}
         run: |
           if [ "$VERIFY_KV" = "true" ]; then
@@ -83,5 +99,8 @@ jobs:
             python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY $SKIP_CHENGDU
           fi
       - name: Verify official source and dates in published KV
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.verify_relay
+        if: steps.nightly.outputs.needed == 'true' && (github.event_name == 'schedule' || inputs.nightly_slot || github.event_name == 'workflow_dispatch' && inputs.verify_relay)
         run: python scripts/verify_chengdu_relay.py --check-kv --expected-audit "$RUNNER_TEMP/chengdu-acceptance.json"
+      - name: Record evening completion only after exact KV readback
+        if: steps.nightly.outputs.needed == 'true' && (github.event_name == 'schedule' || inputs.nightly_slot)
+        run: python scripts/chengdu_nightly_slot.py --complete "$RUNNER_TEMP/chengdu-acceptance.json"
