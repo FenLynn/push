@@ -1,0 +1,37 @@
+name: "Estate: Chengdu public connectivity probe"
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 beautifulsoup4==4.14.3
+      # Public statistics only: no secrets, KV writes, database or proxy.
+      - name: Read official citywide residential observation
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python - <<'PY'
+          import json, socket, requests
+          from core.chengdu_public import fetch_chengdu, parse_chengdu
+          print('DNS', sorted({(x[0].name, x[4][0]) for x in socket.getaddrinfo('blmp.cdzjryb.com', 443, type=socket.SOCK_STREAM)}), flush=True)
+          session = requests.Session()
+          session.trust_env = False
+          session.headers['User-Agent'] = 'Mozilla/5.0'
+          records, date = parse_chengdu(fetch_chengdu(session))
+          print(json.dumps({'date': date, 'scope': 'citywide residential', 'records': records}, ensure_ascii=False), flush=True)
+          PY
