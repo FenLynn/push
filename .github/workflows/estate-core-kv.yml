@@ -11,6 +11,8 @@ on:
       - tests/test_chengdu_public.py
       - tests/test_chengdu_relay.py
       - scripts/verify_chengdu_relay.py
+      - scripts/configure_chengdu_relay.py
+      - tests/test_chengdu_env.py
       - .github/workflows/estate-core-kv.yml
   schedule:
     # Extra snapshots at 17:17 / 19:17 / 21:17 / 23:17 / 00:17 Beijing,
@@ -56,24 +58,18 @@ jobs:
       - run: |
           python -m unittest discover -s tests -p '*core_kv.py'
           python -m unittest discover -s tests -p 'test_chengdu*.py'
+      - name: Resolve Chengdu credential from Actions Secret or PUSH_ENV_FILE
+        env:
+          CHENGDU_RELAY_SECRET: ${{ secrets.CHENGDU_RELAY_SECRET }}
+        run: python scripts/configure_chengdu_relay.py
       - name: Verify live Chengdu relay before KV publication
         if: github.event_name == 'workflow_dispatch' && inputs.verify_relay
-        env:
-          CHENGDU_RELAY_BASE_URL: https://derp.660415.xyz:63542
-          CHENGDU_RELAY_SECRET: ${{ secrets.CHENGDU_RELAY_SECRET }}
         run: python scripts/verify_chengdu_relay.py
       - name: Official releases to immutable KV shards (no database)
         env:
-          # Until the existing crawler credential is configured, preserve the
-          # original direct transport. Selected relay failures never bypass it.
-          CHENGDU_RELAY_BASE_URL: ${{ secrets.CHENGDU_RELAY_SECRET != '' && 'https://derp.660415.xyz:63542' || '' }}
-          CHENGDU_RELAY_SECRET: ${{ secrets.CHENGDU_RELAY_SECRET }}
           HISTORY: ${{ inputs.history && '--history' || '' }}
           SOURCE: ${{ github.event_name == 'schedule' && 'chengdu' || inputs.verify_relay && 'chengdu' || inputs.source || 'all' }}
         run: python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY
       - name: Verify official source and dates in published KV
         if: github.event_name == 'workflow_dispatch' && inputs.verify_relay
-        env:
-          CHENGDU_RELAY_BASE_URL: https://derp.660415.xyz:63542
-          CHENGDU_RELAY_SECRET: ${{ secrets.CHENGDU_RELAY_SECRET }}
         run: python scripts/verify_chengdu_relay.py --check-kv
