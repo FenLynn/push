@@ -25,6 +25,10 @@ class ChengduSourcesUnavailable(ValueError):
             f'{key}: {value["error"]}' for key, value in channels.items()))
 
 
+class ChengduBackupNotReady(ValueError):
+    """The public SSR shell loaded but did not publish an observation."""
+
+
 def fetch_chengdu(session, date=None):
     # An explicit date is a historical request, not permission to relabel the
     # gateway's latest snapshot. The public endpoint currently ignores it.
@@ -99,8 +103,10 @@ def parse_public_backup(html, now=None):
     if not card or '数据来源于成都市城乡房产管理局' not in card.get_text('', strip=True):
         raise ValueError('Chengdu backup attribution/structure changed')
     stamps = re.findall(r'实时更新[：:]\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})', card.get_text(' ', strip=True))
+    if not stamps:
+        raise ChengduBackupNotReady('Chengdu backup timestamp missing; unpopulated page and placeholder zeros are not observations')
     if len(stamps) != 1:
-        raise ValueError('Chengdu backup timestamp missing/ambiguous; unpopulated page and placeholder zeros are not observations')
+        raise ValueError('Chengdu backup timestamp ambiguous')
     if not all(field in html for field in ('first_hand:', 'second_hand:', 'trade_apartment_cnt:', 'trade_apartment_area:')):
         raise ValueError('Chengdu backup residential field contract changed')
     observed = dt.datetime.strptime(stamps[0], '%Y-%m-%d %H:%M').replace(tzinfo=CST)
@@ -155,10 +161,17 @@ def parse_public_backup(html, now=None):
             'publishedDate': date, 'publishedAt': observed.isoformat(timespec='seconds')}
 
 
-def _bounded(call):
+def _bounded(call, retry_unpopulated=False):
     for attempt in range(2):
         try:
             return call()
+        except ChengduBackupNotReady:
+            # HTTP 200 alone is not a successful observation. The SSR backend
+            # sometimes leaves its timestamp and data empty; re-read once, but
+            # run the complete scope/date/value validation again before ingest.
+            if attempt or not retry_unpopulated:
+                raise
+            time.sleep(5)
         except requests.RequestException as exc:
             status = getattr(exc.response, 'status_code', None)
             # Never retry an explicit access denial or attempt to bypass it.
@@ -191,8 +204,8 @@ def collect_chengdu(session, now=None):
                 response = session.get(BACKUP_PAGE, timeout=(8, 20))
                 response.raise_for_status()
                 response.encoding = 'utf-8'
-                return response.text
-            backup = parse_public_backup(_bounded(read_backup), now)
+                return parse_public_backup(response.text, now)
+            backup = _bounded(read_backup, retry_unpopulated=True)
             releases.append(backup)
             channels['public_backup'] = {'status': 'ok', 'date': backup['publishedDate'], 'observedAt': backup['publishedAt']}
         except (requests.RequestException, ValueError, TypeError) as exc:

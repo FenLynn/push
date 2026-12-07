@@ -103,6 +103,56 @@ class ChengduTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unpopulated page'):
             parse_public_backup(html, NOW)
 
+    def test_empty_ssr_is_retried_once_and_recovery_is_fully_validated(self):
+        empty = page(count='0', area='0').replace('实时更新：2024-10-02 18:35', '')
+        session = Mock()
+        session.get.side_effect = [Mock(text=empty), Mock(text=page())]
+        with patch('core.chengdu_public.fetch_chengdu', side_effect=ValueError('official unavailable')), \
+             patch('core.chengdu_public.time.sleep') as sleep:
+            releases, channels = collect_chengdu(session, NOW)
+        self.assertEqual(session.get.call_count, 2)
+        sleep.assert_called_once_with(5)
+        self.assertEqual(channels['public_backup']['status'], 'ok')
+        self.assertEqual(len(releases), 1)
+        self.assertEqual([r['value'] for r in releases[0]['records']], [10, 20, 1200.5, 2000])
+        self.assertEqual(releases[0]['publishedAt'], '2024-10-02T18:35:00+08:00')
+
+    def test_persistent_empty_ssr_stops_without_zero_fill_or_false_success(self):
+        session = Mock()
+        session.get.return_value = Mock(text=page(count='0', area='0').replace('实时更新：2024-10-02 18:35', ''))
+        with patch('core.chengdu_public.fetch_chengdu', side_effect=ValueError('official unavailable')), \
+             patch('core.chengdu_public.time.sleep') as sleep:
+            with self.assertRaises(ChengduSourcesUnavailable) as error:
+                collect_chengdu(session, NOW)
+        self.assertEqual(session.get.call_count, 2)
+        sleep.assert_called_once_with(5)
+        self.assertEqual(error.exception.channels['public_backup']['status'], 'unavailable')
+        self.assertIn('placeholder zeros', error.exception.channels['public_backup']['error'])
+
+    def test_stale_or_changed_scope_is_not_retried_as_an_empty_shell(self):
+        for html in [page(stamp='2024-09-29 23:59'), page().replace('全市', '其他区域'),
+                     page().replace('trade_apartment_area:', 'total_area:'),
+                     page().replace('实时更新：', '实时更新：2024-10-02 18:30 实时更新：')]:
+            with self.subTest(html=html[:80]):
+                session = Mock(); session.get.return_value = Mock(text=html)
+                with patch('core.chengdu_public.fetch_chengdu', side_effect=ValueError('official unavailable')), \
+                     patch('core.chengdu_public.time.sleep') as sleep:
+                    with self.assertRaises(ChengduSourcesUnavailable):
+                        collect_chengdu(session, NOW)
+                self.assertEqual(session.get.call_count, 1)
+                sleep.assert_not_called()
+
+    def test_backup_access_denial_is_never_retried(self):
+        denied = requests.Response(); denied.status_code = 403
+        response = Mock(); response.raise_for_status.side_effect = requests.HTTPError(response=denied)
+        session = Mock(); session.get.return_value = response
+        with patch('core.chengdu_public.fetch_chengdu', side_effect=ValueError('official unavailable')), \
+             patch('core.chengdu_public.time.sleep') as sleep:
+            with self.assertRaises(ChengduSourcesUnavailable):
+                collect_chengdu(session, NOW)
+        self.assertEqual(session.get.call_count, 1)
+        sleep.assert_not_called()
+
     def test_failed_channels_are_published_as_failed_not_previous_success(self):
         channels = {name: {'status': 'unavailable', 'error': 'TEST source unavailable'}
                     for name in ('official', 'public_backup')}
