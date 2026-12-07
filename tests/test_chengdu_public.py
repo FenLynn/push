@@ -31,6 +31,7 @@ class ChengduTests(unittest.TestCase):
         rows = [{'region_type': '全市', 'dated': '2024-10-02',
                  'spf_countnum': 10, 'clf_countnum': 20, 'spf_area': 1200.5, 'clf_area': 2000}]
         session = Mock()
+        session.get.return_value.status_code = session.post.return_value.status_code = 200
         session.get.return_value.json.return_value = {'data': {'timestamp': '1727880000000'}}
         session.post.return_value.json.return_value = {'success': True, 'data': {'success': True, 'data': rows}}
         with self.assertRaisesRegex(ValueError, 'requested 2024-10-01, returned 2024-10-02'):

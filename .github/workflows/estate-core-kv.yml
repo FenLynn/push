@@ -9,6 +9,8 @@ on:
       - scripts/collect_estate_core.py
       - tests/test_estate_core_kv.py
       - tests/test_chengdu_public.py
+      - tests/test_chengdu_relay.py
+      - scripts/verify_chengdu_relay.py
       - .github/workflows/estate-core-kv.yml
   schedule:
     # Extra snapshots at 17:17 / 19:17 / 21:17 / 23:17 / 00:17 Beijing,
@@ -26,6 +28,10 @@ on:
         default: all
       history:
         description: Recheck full available official history
+        type: boolean
+        default: false
+      verify_relay:
+        description: Verify relay guards and official observations, then read back KV
         type: boolean
         default: false
   workflow_call:
@@ -49,9 +55,25 @@ jobs:
       - run: pip install requests==2.32.5 beautifulsoup4==4.14.3 python-dotenv==1.1.1 pypdf==6.3.0 pandas==2.2.3 openpyxl==3.1.5
       - run: |
           python -m unittest discover -s tests -p '*core_kv.py'
-          python -m unittest discover -s tests -p test_chengdu_public.py
+          python -m unittest discover -s tests -p 'test_chengdu*.py'
+      - name: Verify live Chengdu relay before KV publication
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_relay
+        env:
+          CHENGDU_RELAY_BASE_URL: https://derp.660415.xyz:63542
+          CHENGDU_RELAY_SECRET: ${{ secrets.CHENGDU_RELAY_SECRET }}
+        run: python scripts/verify_chengdu_relay.py
       - name: Official releases to immutable KV shards (no database)
         env:
+          # Until the existing crawler credential is configured, preserve the
+          # original direct transport. Selected relay failures never bypass it.
+          CHENGDU_RELAY_BASE_URL: ${{ secrets.CHENGDU_RELAY_SECRET != '' && 'https://derp.660415.xyz:63542' || '' }}
+          CHENGDU_RELAY_SECRET: ${{ secrets.CHENGDU_RELAY_SECRET }}
           HISTORY: ${{ inputs.history && '--history' || '' }}
-          SOURCE: ${{ github.event_name == 'schedule' && 'chengdu' || inputs.source || 'all' }}
+          SOURCE: ${{ github.event_name == 'schedule' && 'chengdu' || inputs.verify_relay && 'chengdu' || inputs.source || 'all' }}
         run: python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY
+      - name: Verify official source and dates in published KV
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_relay
+        env:
+          CHENGDU_RELAY_BASE_URL: https://derp.660415.xyz:63542
+          CHENGDU_RELAY_SECRET: ${{ secrets.CHENGDU_RELAY_SECRET }}
+        run: python scripts/verify_chengdu_relay.py --check-kv

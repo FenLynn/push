@@ -84,6 +84,15 @@
 - 无密钥、只读的手动诊断 `47750163673` 在两个标准GitHub运行器均完成了实际连接尝试：Ubuntu报 `[Errno 101] Network is unreachable`；Windows报8秒连接超时。正常DNS均指向同一官方地址，换操作系统不能解决。没有启用代理、硬编码其他IP或绕过访问控制。
 - **每日自动更新仍未验证恢复。** 目前不接入周/月度替代数据。若要用已验证可达的网络完成可靠自动采集，需要用户确认可用的常在线采集主机，再只迁移成都这一项执行位置，仍使用相同解析器和KV归档。不得未经确认在个人电脑安装常驻服务或新建云资源。
 
+### 成都 VPS 中转（2026-12-07，待人工激活）
+
+- 用户在VPS宿主机实际验证官方时间戳与成交POST均为HTTP 200，来源为2026-12-06全市住宅：新房34套/4023.41平方米、二手0套/0平方米；Caddy容器也成功读取官方时间戳。该测试不等于GitHub中转与KV端到端已通过。
+- 复用 `https://derp.660415.xyz:63542` 的现有抓取通道，只添加 `GET /chengdu/time` 和 `POST /chengdu/transactions` 两条固定路径。vps-ops负责Caddy专用配置与热重载，不改企业微信、FastAPI、Compose或其他服务。不执行D1或wrangler。
+- Push Actions Secret `CHENGDU_RELAY_SECRET` 使用VPS现有 `CADDY_CRAWLER_SECRET` 的同一个值。配置后云端默认走VPS；未配置时保留旧直连路径，不宣称中转已经启用。密钥、基址不完整或非法时拒绝选中的中转配置，不悄悄直连；正常TLS校验保留、所有重定向拒绝，密钥只发给固定中转主机。
+- 两个请求均带 `Mozilla/5.0`。Caddy去除抓取密钥和其他认证/cookie头，保留官方公开查询签名；原来的全市、住宅字段、来源dated、历史日期相等、完整四指标校验保持不变。写入的sourceUrl仍是官方公开页，不把代理地址当数据来源。来源健康度记录 `transport=vps_relay`，不会将本机直连成功冒充中转成功。
+- 手动验收：运行 `estate-core-kv.yml`，选择 `source=chengdu`、`history=false`、`verify_relay=true`。先真实验证中转鉴权/路径/方法与官方数据，再通过现有单写者任务写入KV，最后 `scripts/verify_chengdu_relay.py --check-kv` 只读回查同日四指标、单位、来源与中转状态。失败必须保留错误，不以本地Mock或旧KV值替代线上验收。
+- 本地独立命令 `python scripts/verify_chengdu_relay.py` 只读、不写KV；`--check-kv`也仅增加读取，不写入。禁止把密钥放命令行、日志、聊天或Git。
+
 ## 存储、更新与恢复
 
 - `dashboard:estate-core:v1`：概览、来源健康度、历史分片索引。

@@ -6,7 +6,9 @@ import hmac
 import re
 import secrets
 import math
+import os
 import time
+from urllib.parse import urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -16,6 +18,34 @@ RESOURCE = '/fcytx/qsmzq-all-api/qsmzq-zfytx-api/zjryb_mrcj'
 PUBLIC_PAGE = BASE + '/fplc_daas_portal/#/todayDeal'
 BACKUP_PAGE = 'https://www.cdgoufang.com/'
 CST = dt.timezone(dt.timedelta(hours=8))
+RELAY_BASE = 'https://derp.660415.xyz:63542'
+
+
+def chengdu_relay_config():
+    """Optional local transport, mandatory when selected; never silently bypass it."""
+    base = os.getenv('CHENGDU_RELAY_BASE_URL', '').strip().rstrip('/')
+    secret = os.getenv('CHENGDU_RELAY_SECRET', '').strip()
+    if not base and not secret:
+        return None
+    if not base:
+        base = RELAY_BASE
+    parsed = urlsplit(base)
+    if (parsed.scheme != 'https' or parsed.hostname != 'derp.660415.xyz'
+            or parsed.port != 63542 or parsed.path or parsed.query or parsed.fragment
+            or parsed.username or parsed.password):
+        raise ValueError('Chengdu relay must use the fixed HTTPS crawler endpoint')
+    if not secret:
+        raise ValueError('CHENGDU_RELAY_SECRET is not configured; direct fallback is disabled')
+    return base, secret
+
+
+def _official_response(response, relay):
+    response.raise_for_status()
+    if 300 <= response.status_code < 400:
+        raise ValueError('Chengdu redirect refused; credentials were not forwarded')
+    if relay and response.headers.get('X-Chengdu-Relay') != 'vps-caddy':
+        raise ValueError('Chengdu relay response marker missing; verify Caddy deployment')
+    return response
 
 
 class ChengduSourcesUnavailable(ValueError):
@@ -33,8 +63,12 @@ def fetch_chengdu(session, date=None):
     # An explicit date is a historical request, not permission to relabel the
     # gateway's latest snapshot. The public endpoint currently ignores it.
     query_date = dt.date.fromisoformat(date).isoformat() if date is not None else dt.datetime.now(CST).date().isoformat()
-    response = session.get(BASE + '/fplc/Ticket/getTime', timeout=(8, 15))
-    response.raise_for_status()
+    relay = chengdu_relay_config()
+    auth = {'X-Crawler-Secret': relay[1]} if relay else {}
+    response = _official_response(session.get(
+        relay[0] + '/chengdu/time' if relay else BASE + '/fplc/Ticket/getTime',
+        headers={'User-Agent': 'Mozilla/5.0', **auth},
+        timeout=(8, 15), allow_redirects=False), relay)
     try:
         timestamp = str((response.json().get('data') or {}).get('timestamp') or '')
     except ValueError:
@@ -46,11 +80,12 @@ def fetch_chengdu(session, date=None):
     # Signing key is published in the public SPA; this endpoint reads public statistics.
     signature = base64.b64encode(hmac.new(b'fuadoifhasucvvapdanf',
         f'{RESOURCE}:{timestamp}:{nonce}'.encode(), hashlib.md5).digest()).decode()
-    response = session.post(BASE + '/fplc/Ticket/getDataWithLogin',
+    response = _official_response(session.post(
+        relay[0] + '/chengdu/transactions' if relay else BASE + '/fplc/Ticket/getDataWithLogin',
         json={'resource': RESOURCE, 'data': {'data': {'queryDate': query_date}}},
-        headers={'X-Sign': signature, 'X-Timestamp': timestamp, 'X-Nonce': nonce,
-                 'Referer': PUBLIC_PAGE, 'Origin': BASE}, timeout=(8, 20))
-    response.raise_for_status()
+        headers={'User-Agent': 'Mozilla/5.0', 'X-Sign': signature, 'X-Timestamp': timestamp, 'X-Nonce': nonce,
+                 'Referer': PUBLIC_PAGE, 'Origin': BASE, **auth},
+        timeout=(8, 25), allow_redirects=False), relay)
     payload = response.json()
     if not payload.get('success') or not (payload.get('data') or {}).get('success'):
         raise ValueError('Chengdu public gateway did not confirm success')
@@ -197,6 +232,9 @@ def collect_chengdu(session, now=None):
         channels['official'] = {'status': 'ok', 'date': date}
     except (requests.RequestException, ValueError, TypeError) as exc:
         channels['official'] = {'status': 'unavailable', 'error': type(exc).__name__ + ': ' + str(exc)[-140:]}
+    channels['official']['transport'] = 'vps_relay' if (
+        os.getenv('CHENGDU_RELAY_BASE_URL', '').strip() or os.getenv('CHENGDU_RELAY_SECRET', '').strip()
+    ) else 'direct'
     # Official often publishes yesterday; also preserve today's live snapshot.
     if not releases or releases[-1]['records'][0]['date'] < now.date().isoformat():
         try:
