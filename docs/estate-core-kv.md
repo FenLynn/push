@@ -106,9 +106,19 @@
 - 新增回归验证：同快照两次无重复历史对象、真实修订不丢失、跨日后旧点仍在KV、共享金融任务不访问或覆写成都、只有两次晚间Cron。沿用既有内容指纹、年度分片和单写者机制，不新增第二套数据库或历史缓存。
 - 两次定时采集完成后都自动按本次发布审计回读KV核对日期、单位、官方来源和四项值；不额外重新读取一次实时源作为比较基准。回读失败会让任务告警，不拿旧数据或空值冒充已归档。
 
-### VPS 兜底派发与时段完成回执（2026-12-07）
+### VPS 兜底派发与时段完成回执（2026-12-07；主机触发已停用）
 
-- 原GitHub cron仍为21:17和23:17，拆成两条表达式以明确识别时段；VPS独立timer在21:27、23:27检查/兜底派发同一工作流。VPS不采集、不持有KV密钥，企业微信和Caddy不再修改。安装说明见 [vps-ops](https://github.com/FenLynn/vps-ops/blob/main/docs/chengdu_github_timer.md)。
+2026-12-08收敛：不再推荐VPS→GitHub触发。成都两次任务并入现有
+`FenLynn/auto-scheduler` 的21:17、23:17路由，沿用该Worker现有派发授权。
+VPS仅保留成都出网中转；已安装的新增主机timer单独停用，不重载Caddy，
+不动企业微信、原GitHub/Cloudflare凭据及其他任务。以下VPS派发说明仅为历史留档；
+相同 `nightly_slot`、单写者并发组、KV回执与归档协议继续复用，不迁移数据。
+
+本次真实发布发现KV新点写入后，短暂旧边缘视图可持续超过原来的20秒回读窗口。
+回读等待改为10、20、40秒后再读，仍严格核对原发布快照的四指标、日期、单位与
+官方来源，不重新采集、不重复写入、不放宽比较；等待耗尽仍失败告警，不标完成回执。
+
+- 原GitHub cron仍为21:17和23:17，拆成两条表达式以明确识别时段。原auto-scheduler在相同时刻派发，两路经过同一时段完成回执；GitHub原生cron只作既有兜底，不新增定时器。VPS原21:27、23:27主机timer已废止。停用说明见 [vps-ops](https://github.com/FenLynn/vps-ops/blob/main/docs/chengdu_github_timer.md)。
 - VPS固定传 `source=chengdu`、`history=false`、`verify_relay=true` 和 `nightly_slot=YYYY-MM-DD/21` 或 `/23`。普通人工诊断留空 `nightly_slot`，原全国共享调用不变。
 - 两路共享原单写者并发组，在读取成都源之前检查 `estate:chengdu:nightly:v1:YYYY-MM` 的月度小回执；只有当日官方日期、源发布和精确KV回读全部通过，最后一步才保存时段、runId、sourceDate、verifiedAt。失败无完成回执，VPS可补跑；同一时段已核验则不再采集/发布。
 - 回执不是KV锁，也不改变金融历史。KV可见性延迟可能产生冗余读取，仍由原内容指纹/不可变年度分片避免重复历史。数据修订照常保留；21点和23点是不同核实槽，不能因第一槽成功跳过第二槽。

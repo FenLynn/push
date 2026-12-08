@@ -38,7 +38,25 @@ class AcceptanceTests(unittest.TestCase):
         with patch('scripts.verify_chengdu_relay.time.sleep') as sleep:
             with self.assertRaisesRegex(ValueError, 'missing/mismatched'):
                 verify_kv(kv, altered, date)
-        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [10, 20, 40])
+        self.assertEqual(kv.values, before)
+
+    def test_fresh_publication_can_wait_out_stale_kv_without_requery_or_rewrite(self):
+        kv, records, date = self.archive()
+        before = copy.deepcopy(kv.values)
+        original_get = kv.get
+        reads = []
+        def stale_first_three(key):
+            if key == 'dashboard:estate-core:v1':
+                reads.append(key)
+                if len(reads) <= 3:
+                    return {'success': False, 'error': 'not found'}
+            return original_get(key)
+        with patch.object(kv, 'get', side_effect=stale_first_three), \
+             patch('scripts.verify_chengdu_relay.time.sleep') as sleep, \
+             patch('scripts.verify_chengdu_relay.fetch_chengdu', side_effect=AssertionError('no source replay')):
+            verify_kv(kv, records, date)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [10, 20, 40])
         self.assertEqual(kv.values, before)
 
     def test_successful_direct_archive_cannot_claim_relay_acceptance(self):

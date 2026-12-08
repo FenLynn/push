@@ -62,7 +62,8 @@ def published_observations(bundle):
 def verify_kv(kv, records, date):
     from core.estate_core_sources import EstateKVArchive
     last_error = None
-    for attempt in range(3):
+    propagation_waits = (10, 20, 40)
+    for attempt in range(len(propagation_waits) + 1):
         try:
             archive = EstateKVArchive(kv)
             points = archive.shard('estate_chengdu_transactions', int(date[:4]))['series']
@@ -81,8 +82,13 @@ def verify_kv(kv, records, date):
             return
         except (ValueError, RuntimeError) as exc:
             last_error = exc
-            if attempt < 2:
-                time.sleep(10)  # Bounded propagation wait, not a source/write retry.
+            if attempt < len(propagation_waits):
+                # Freshly published immutable shard/manifest can be hidden by an
+                # older KV edge view for about a minute. Keep exact comparisons;
+                # this is bounded read propagation, never a source/write retry.
+                print(json.dumps({'kvReadback': 'waiting-for-propagation',
+                                  'attempt': attempt + 1, 'waitSeconds': propagation_waits[attempt]}), flush=True)
+                time.sleep(propagation_waits[attempt])
     raise last_error
 
 
