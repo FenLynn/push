@@ -36,7 +36,11 @@
 
 Actions直接注入Gemini与D1的四个Secret，不读取无关的 `PUSH_ENV_FILE`，与成功的首次真实试跑环境一致。手动执行可用 `batch_size` 降低单请求篇数（默认40，CLI校验1～60），不提供提高每日或分钟额度的参数。缩小批次可能增加请求数，仍须逐笔原子登记且受所有硬上限限制。
 
-HTTP失败会在原started请求行中保存小型 `failureReceipt`（HTTP状态、供应商错误状态及最多300字符的脱敏说明）。记录前移除API key及URL，不保存完整原始响应、请求头或输入。账本仍保持占额和冻结，checkpoint失败就停止；这使人工恢复能依据实际错误，而不是仅凭503编号猜测。此改动的129项相关离线检查通过，包含错误回显密钥的脱敏和失败留账不退款。
+HTTP失败会在原started请求行中保存小型 `failureReceipt`（HTTP状态、供应商错误状态及最多300字符的脱敏说明）。记录前移除API key及URL，不保存完整原始响应、请求头或输入。账本仍保持占额和冻结，checkpoint失败就停止；这使人工恢复能依据实际错误，而不是仅凭503编号猜测。
+
+只有明确收到 `503 / UNAVAILABLE` 的失败，才允许在**之后一次任务**中自动恢复：按D1时钟从失败结束起至少冷却1小时，保留旧尝试、输入、完整脱敏错误回执、原日期和不退款标记，之后的新请求重新占额和取得分钟锁。一次运行遇到错误仍立即停止，绝不在当前运行中循环付费请求。超时、网络未知响应、非法JSON、漏篇、429、无providerStatus的503均不自动恢复。定时任务每天只运行一次，不为重试新增定时频次。自动恢复与手动恢复都不能提高任何硬上限。
+
+2026-12-09继续排查：[诊断运行48329753257](https://github.com/FenLynn/push/actions/runs/48329753257)仅尝试尚未发送的5篇，Google明确返回 `UNAVAILABLE`：`This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.`。共5次实际请求，1批40篇成功、4次503失败，剩余65篇。此证据证明该次错误是供应商模型过载；不能把服务过载报告成全库验收成功。另按Google当前接口文档移除该模型已忽略的temperature参数。
 
 ## 验证和启用
 

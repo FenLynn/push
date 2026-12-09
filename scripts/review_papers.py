@@ -63,7 +63,7 @@ def gemini_call(items, settings):
         'required': ['reviews']}
     payload = {'systemInstruction': {'parts': [{'text': POLICY}]},
         'contents': [{'role': 'user', 'parts': [{'text': json.dumps({'papers': items}, ensure_ascii=False)}]}],
-        'generationConfig': {'temperature': 0.1, 'maxOutputTokens': 32768,
+        'generationConfig': {'maxOutputTokens': 32768,
                              'thinkingConfig': {'thinkingLevel': 'LOW'},
                              'responseMimeType': 'application/json', 'responseSchema': schema}}
     url = 'https://generativelanguage.googleapis.com/v1beta/models/' + settings['model'] + ':generateContent'
@@ -120,6 +120,7 @@ def main():
         rows = store.rows("SELECT * FROM articles WHERE COALESCE(ingest_finalized_at,'')!='' AND datetime(COALESCE(NULLIF(first_seen_at,''),created_at))>=datetime(?) AND datetime(created_at)<=datetime(?) ORDER BY created_at,id", [args.since, now.strftime('%Y-%m-%d %H:%M:%S')])
     items = prepare(rows)
     done, blocked = {}, set()
+    recovered = 0
     if args.execute:
         # Validate credentials before any ledger mutation. All paid pilots, including
         # --from-file runs, use the SAME production D1 counter; no local bypass.
@@ -128,6 +129,7 @@ def main():
             from core.d1_client import D1Client
             store = ReviewStore(D1Client().query)
         store.ensure()
+        recovered = store.recover_overloaded()
         done, blocked = store.completed(), store.blocked_fingerprints()
     due = [i for i in items if i['fingerprint'] not in done and i['fingerprint'] not in blocked]
     selected = due[:args.pilot_limit] if args.pilot_limit else due
@@ -182,6 +184,7 @@ def main():
         'rolloutSince': args.since,
         'sourceRows': len(items), 'firstSeenToday': sum(str(i['firstSeen'] or '')[:10] == day for i in items),
         'alreadyReviewed': sum(i['fingerprint'] in done for i in items), 'uncertainHeld': sum(i['fingerprint'] in blocked for i in items),
+        'overloadedBatchesRequeued': recovered,
         'selectedForThisRun': len(selected), 'pilot': args.pilot_limit is not None or bool(args.from_file),
         'mode': 'execute' if args.execute else 'prepare_only', 'plannedCalls': len(planned), 'callLimit': args.max_calls,
         'dailyRequestHardLimit': DAILY_REQUEST_HARD_LIMIT,

@@ -222,6 +222,39 @@ class ReviewTests(unittest.TestCase):
                 store.acquire_gate('owner')
             post.assert_not_called()
 
+    def test_only_confirmed_overload_requeues_after_cooldown_without_refund(self):
+        from core.paper_review import OVERLOAD_COOLDOWN_SECONDS
+        self.assertEqual(OVERLOAD_COOLDOWN_SECONDS, 3600)
+        db = sqlite3.connect(':memory:')
+        db.row_factory = sqlite3.Row
+        def query(sql, params):
+            cursor = db.execute(sql, params)
+            rows = [dict(r) for r in cursor.fetchall()]
+            db.commit()
+            return {'success': True, 'data': [{'results': rows}]}
+        store = ReviewStore(query)
+        store.ensure()
+        cases = [('overload', {'httpStatus': 503, 'providerStatus': 'UNAVAILABLE'}),
+                 ('too-recent', {'httpStatus': 503, 'providerStatus': 'UNAVAILABLE'}),
+                 ('unknown', None), ('quota', {'httpStatus': 429, 'providerStatus': 'RESOURCE_EXHAUSTED'}),
+                 ('other503', {'httpStatus': 503})]
+        for name, receipt in cases:
+            batch = store.claim([self.item(name)], '2026-12-09', 18)
+            if receipt:
+                store.record_failure(batch, receipt)
+            if name != 'too-recent':
+                db.execute("UPDATE paper_review_batches SET updated_at=datetime('now','-2 hours') WHERE batch_id=?", [batch])
+                db.commit()
+        self.assertEqual(store.recover_overloaded(), 1)
+        self.assertEqual(store.recover_overloaded(), 0)
+        self.assertEqual(store.calls_today('2026-12-09'), 5)
+        blocked = store.blocked_fingerprints()
+        self.assertNotIn(self.item('overload')['fingerprint'], blocked)
+        for name, _ in cases[1:]:
+            self.assertIn(self.item(name)['fingerprint'], blocked)
+        self.assertTrue(store.claim([self.item('overload')], '2026-12-09', 18))
+        self.assertEqual(store.calls_today('2026-12-09'), 6)
+
     def test_concurrent_database_claims_cannot_exceed_eighteen(self):
         with tempfile.TemporaryDirectory() as directory:
             database = str(Path(directory) / 'quota.db')
