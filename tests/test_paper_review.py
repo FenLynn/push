@@ -1,6 +1,10 @@
 import json
 import sqlite3
 import unittest
+import tempfile
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from unittest.mock import patch, Mock
 from core.paper_review import prepare, batches, validate, ReviewStore
 
@@ -158,6 +162,22 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 store.acquire_gate('owner')
             post.assert_not_called()
+
+    def test_concurrent_database_claims_cannot_exceed_eighteen(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = str(Path(directory) / 'quota.db')
+            def query(sql, params):
+                with closing(sqlite3.connect(database, timeout=20)) as connection, connection:
+                    connection.row_factory = sqlite3.Row
+                    cursor = connection.execute(sql, params)
+                    return {'success': True, 'data': [{'results': [dict(row) for row in cursor.fetchall()]}]}
+            ReviewStore(query).ensure()
+            def claim(index):
+                return ReviewStore(query).claim([self.item(str(index))], '2026-12-09', 999999)
+            with ThreadPoolExecutor(max_workers=12) as workers:
+                reserved = list(workers.map(claim, range(40)))
+            self.assertEqual(sum(key is not None for key in reserved), 18)
+            self.assertEqual(ReviewStore(query).calls_today('2026-12-09'), 18)
 
 
 if __name__ == '__main__':
