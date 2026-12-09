@@ -1,13 +1,10 @@
 name: "Module: Bilibili uploads"
 
 on:
-  push:
-    branches: [main]
-    paths: [bilibili/subscriptions.json]
   workflow_dispatch:
     inputs:
       uids:
-        description: Optional comma-separated UIDs; does not change subscriptions
+        description: Optional subscribed UIDs; empty reads current KV subscriptions
         type: string
         default: ''
       audit_only:
@@ -30,21 +27,19 @@ jobs:
     timeout-minutes: 2
     outputs:
       uids: ${{ steps.list.outputs.uids }}
-    defaults:
-      run:
-        working-directory: bilibili
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-python@v5
         with:
-          node-version: '22'
+          python-version: '3.12'
+      - run: pip install requests==2.32.5
       - id: list
         env:
           REQUESTED_UIDS: ${{ inputs.uids }}
-        run: node scripts/subscriptions.mjs
+          ENV_TEXT: ${{ secrets.PUSH_ENV_FILE }}
+        run: python scripts/bilibili_registry.py
 
   collect:
     needs: prepare

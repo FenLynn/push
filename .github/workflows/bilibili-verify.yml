@@ -1,9 +1,9 @@
 name: Verify Bilibili module
 on:
   push:
-    paths: ['bilibili/**', 'scripts/notify_bilibili.py', 'tests/test_bilibili.py', '.github/workflows/bilibili*.yml']
+    paths: ['bilibili/**', 'core/bilibili_registry.py', 'scripts/bilibili_registry.py', 'scripts/notify_bilibili.py', 'tests/test_bilibili*.py', '.github/workflows/bilibili*.yml']
   pull_request:
-    paths: ['bilibili/**', 'scripts/notify_bilibili.py', 'tests/test_bilibili.py', '.github/workflows/bilibili*.yml']
+    paths: ['bilibili/**', 'core/bilibili_registry.py', 'scripts/bilibili_registry.py', 'scripts/notify_bilibili.py', 'tests/test_bilibili*.py', '.github/workflows/bilibili*.yml']
 permissions:
   contents: read
 jobs:
@@ -20,4 +20,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install requests==2.32.5 pytest==8.4.2
-      - run: python -m pytest tests/test_bilibili.py -q
+      - run: python -m pytest tests/test_bilibili.py tests/test_bilibili_registry.py -q

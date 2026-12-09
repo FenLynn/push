@@ -15,6 +15,7 @@ from core import ContentType, Message
 from core.d1_client import D1Client
 from core.notification_delivery import EventLedger, deliver_events, now_bjt, recipient_scope, result_rows
 from core.runtime_env import load_runtime_env
+from core.bilibili_registry import read_registry
 
 ROOT = Path(__file__).resolve().parents[1] / 'bilibili'
 UID = re.compile(r'[1-9]\d{0,19}\Z')
@@ -140,7 +141,7 @@ def main():
     args = parser.parse_args()
     load_runtime_env()
     try:
-        registry = json.loads((ROOT / 'subscriptions.json').read_text(encoding='utf-8'))
+        registry = read_registry()
         uids = registry.get('uids')
         if registry.get('schemaVersion') != 1 or not isinstance(uids, list) or len(uids) > 50 or any(not isinstance(uid, str) or not UID.fullmatch(uid) for uid in uids):
             raise ValueError('Invalid registry')
