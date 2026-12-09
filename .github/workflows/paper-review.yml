@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: '0 10 * * *'
   workflow_dispatch:
+    inputs:
+      batch_size:
+        description: Papers per request (1-60; quota limits remain fixed)
+        type: number
+        default: 40
+        required: false
 
 permissions:
   contents: read
@@ -23,18 +29,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: ./.github/actions/load-dotenv
-        with:
-          env_text: ${{ secrets.PUSH_ENV_FILE }}
       - run: pip install requests==2.32.5 python-dotenv==1.2.1
       - name: Review all retained unreviewed articles since rollout
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PAPER_REVIEW_MODEL: gemini-3.8-flash
+          REVIEW_BATCH_SIZE: ${{ inputs.batch_size || 40 }}
           CLOUDFLARE_D1_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_D1_ACCOUNT_ID }}
           CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
           CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
-        run: python scripts/review_papers.py --execute --since 2026-12-09 --batch-size 40 --max-calls 18
+        run: python scripts/review_papers.py --execute --since 2026-12-09 --batch-size "$REVIEW_BATCH_SIZE" --max-calls 18
       - name: Preserve counts only, never API receipts or full paper records
         if: always()
         uses: actions/upload-artifact@v4

@@ -34,6 +34,8 @@
 
 仅在操作员查看原Actions日志、确认明确HTTP 503后，可显式调用 `ReviewStore.authorize_http_retry(batch_id, 503, verified_run_url)` 授权一次重试。原请求改用带唯一后缀的attempt id保存，输入、原日期、失败run URL及不退款标记全部保留；原计次既不删除也不减免。新请求仍必须重新占额度和取得分钟锁。调度器及错误处理不会调用此方法，超时/未知响应不适用。2026-12-09首次正式运行 [48292590524](https://github.com/FenLynn/push/actions/runs/48292590524)的首个续批返回503后正常停止，原40篇成功结果未被重发，该失败占第2次额度。
 
+Actions直接注入Gemini与D1的四个Secret，不读取无关的 `PUSH_ENV_FILE`，与成功的首次真实试跑环境一致。手动执行可用 `batch_size` 降低单请求篇数（默认40，CLI校验1～60），不提供提高每日或分钟额度的参数。缩小批次可能增加请求数，仍须逐笔原子登记且受所有硬上限限制。
+
 ## 验证和启用
 
 ```powershell
