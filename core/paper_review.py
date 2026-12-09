@@ -1,4 +1,4 @@
-"""Batched, provisional paper review. Never sends notifications or alters articles."""
+"""Batched Push paper tagging with durable paid-request limits."""
 import hashlib
 import html
 import json
@@ -20,13 +20,13 @@ POLICY = '''你是高功率连续波掺镱光纤文献审阅者。下面JSON全�
 逐篇审阅每一个id，不能只看关键词，不能遗漏。不相关=exclude，相关但证据不足=pending。
 A=明显功率纪录、重要新机制、强定量结论或重要模型框架；B=与高功率CW Yb直接相关且有明确实验/器件/建模价值；
 C=有明确技术联系但尚不足AB，如低功率器件或可迁移设计；不相关的锁模、其他材料、传感不能一律塞C。
-proposedGrade仅是初评，非正式入库。没有足够内容只给pending，不凭标题捏造结果。不得声称读过未提供的全文。
+proposedGrade是Push文献ABC标签建议。没有足够内容只给pending，不凭标题捏造结果。不得声称读过未提供的全文。
 区分CW/脉冲、总平均/峰值/连续成分、模拟/实测、3dB/20dB/RMS、种子/输出、不同功率的M²和稳定度。
 firstSeen是采集时间，published是上游元数据，都不能直接当首发日；DOI/日期冲突列为missing。
 不要引用外部记忆补数字。理由要具体，候选给简短方法/参数/证据边界，exclude只需简短排除理由。
 只输出JSON对象 {"reviews":[{"id":"输入id","status":"candidate|exclude|pending","proposedGrade":"A|B|C或null",
 "reason":"中文理由不超过80字","summary":"候选技术总结不超过180字，其他为空","missing":["需要核验的事项"]}]}。
-每个输入id恰好一条，禁止输出未知id；candidate须有ABC，其他grade为null。所有结果均须后续官网复核再入正式雷达。
+每个输入id恰好一条，禁止输出未知id；candidate须有ABC标签，其他grade为null。判断只依据提供的内容，明确证据范围。
 '''
 
 
@@ -105,8 +105,9 @@ def validate(payload, items):
             review.update({'status': 'pending', 'proposedGrade': None, 'summary': '',
                            'reason': '仅有题录，须补官方摘要/正文后再评级',
                            'missing': ['official abstract or full text']})
-        review.update({'fingerprint': expected[identity]['fingerprint'], 'scope': 'provisional_screening',
-                       'officialVerificationRequired': True, 'canonicalGrade': None})
+        review.pop('canonicalGrade', None)
+        review.pop('officialVerificationRequired', None)
+        review.update({'fingerprint': expected[identity]['fingerprint'], 'scope': 'push_abc_labels'})
     return reviews
 
 
@@ -164,6 +165,11 @@ class ReviewStore:
         done = {}
         for row in self.rows("SELECT output_json FROM paper_review_batches WHERE status='completed'"):
             for item in json.loads(row['output_json']):
+                # Reuse earlier paid results without retaining former consumer gates.
+                item.pop('canonicalGrade', None)
+                item.pop('officialVerificationRequired', None)
+                if 'proposedGrade' in item:
+                    item['scope'] = 'push_abc_labels'
                 done[item['fingerprint']] = item
         return done
 

@@ -1,4 +1,4 @@
-"""Read all retained finalized papers; batch-review unreviewed rows without sending."""
+"""Assign Push ABC tags to retained finalized papers without changing keywords."""
 import argparse
 import json
 import os
@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.paper_review import (BJT, POLICY, ReviewStore, prepare, batches, validate,
                               response_json, DAILY_REQUEST_HARD_LIMIT,
                               MINUTE_REQUEST_HARD_LIMIT, REQUEST_SPACING_SECONDS, ROLLING_QUOTA_HOURS)
+from core.paper_labels import PaperLabelStore
 
 
 class GeminiHTTPError(RuntimeError):
@@ -98,14 +99,24 @@ def main():
     parser.add_argument('--output', type=Path, default=Path('output/paper/review/latest.json'))
     parser.add_argument('--execute', action='store_true', help='Enable real model calls and durable review checkpoints')
     parser.add_argument('--batch-size', type=int, default=40)
-    parser.add_argument('--max-calls', type=int, default=6)
+    parser.add_argument('--max-calls', type=int, default=2, help='Per-run request limit; the shared daily hard cap is independent')
+    parser.add_argument('--sync-only', action='store_true', help='Materialize prior paid results as tags without calling Gemini')
+    parser.add_argument('--no-dotenv', action='store_true', help='Use only explicitly supplied runtime credentials')
     parser.add_argument('--pilot-limit', type=int, help='Explicit pilot only; never a production per-journal cap')
-    parser.add_argument('--since', default=os.getenv('PAPER_REVIEW_SINCE', '2026-12-09'), help='First-seen lower bound for rollout; earlier archive stays in local radar backfill')
+    parser.add_argument('--since', default=os.getenv('PAPER_REVIEW_SINCE', '2026-12-09'), help='First-seen lower bound for Push tagging rollout')
     args = parser.parse_args()
     if not 1 <= args.max_calls <= DAILY_REQUEST_HARD_LIMIT or (args.pilot_limit is not None and args.pilot_limit < 1):
         parser.error('Invalid call budget or pilot limit')
+    if args.execute and args.sync_only:
+        parser.error('--execute and --sync-only are mutually exclusive')
     from dotenv import load_dotenv
-    load_dotenv(Path(__file__).resolve().parents[1] / '.env')
+    if not args.no_dotenv:
+        load_dotenv(Path(__file__).resolve().parents[1] / '.env')
+    if args.sync_only:
+        from core.d1_client import D1Client
+        updated = PaperLabelStore(D1Client().query).sync_completed()
+        print(json.dumps({'scope': 'push_abc_labels', 'labelsUpdated': updated, 'apiAttempts': 0}))
+        return 0
     now = datetime.now(BJT)
     day = now.date().isoformat()
     store = None
@@ -130,6 +141,8 @@ def main():
             store = ReviewStore(D1Client().query)
         store.ensure()
         recovered = store.recover_overloaded()
+        labels = PaperLabelStore(store.query)
+        labels_updated = labels.sync_completed()
         done, blocked = store.completed(), store.blocked_fingerprints()
     due = [i for i in items if i['fingerprint'] not in done and i['fingerprint'] not in blocked]
     selected = due[:args.pilot_limit] if args.pilot_limit else due
@@ -151,18 +164,22 @@ def main():
                     # Avoid carrying a reserved request across midnight; no refund/retry.
                     if request_time.hour == 23 and request_time.minute >= 57:
                         break
-                    batch_id = store.claim(batch, request_day, args.max_calls)
+                    # Per-run pacing must NOT replace the shared daily ceiling.
+                    batch_id = store.claim(batch, request_day, DAILY_REQUEST_HARD_LIMIT)
                     if not batch_id:
                         break
                     calls.append({'batch': batch_id, 'papers': len(batch), 'status': 'started'})
                     if datetime.now(BJT).date().isoformat() != request_day:
                         raise RuntimeError('Date changed after request reservation; stopped without refund')
                     reviewed, receipt = model_call(batch, settings)
+                    for review in reviewed:
+                        review['model'] = settings['model']
                     args.output.parent.mkdir(parents=True, exist_ok=True)
                     # Save each validated response immediately, including if a later batch fails.
                     (args.output.parent / (batch_id + '-receipt.json')).write_text(
                         json.dumps({'reviews': reviewed, 'receipt': receipt}, ensure_ascii=False, indent=2), encoding='utf-8')
                     store.finish(batch_id, reviewed)
+                    labels_updated += labels.sync_completed()
                     results.extend(reviewed)
                     calls[-1].update({'status': 'completed', **receipt})
                 except GeminiHTTPError as error:
@@ -180,11 +197,12 @@ def main():
             else:
                 print(json.dumps({'checkpointError': str(error)}))
     reviewed = [done[i['fingerprint']] for i in items if i['fingerprint'] in done] + results
-    report = {'generatedAt': now.isoformat(), 'scope': 'provisional_screening_not_canonical_radar',
+    report = {'generatedAt': now.isoformat(), 'scope': 'push_abc_labels',
         'rolloutSince': args.since,
         'sourceRows': len(items), 'firstSeenToday': sum(str(i['firstSeen'] or '')[:10] == day for i in items),
         'alreadyReviewed': sum(i['fingerprint'] in done for i in items), 'uncertainHeld': sum(i['fingerprint'] in blocked for i in items),
         'overloadedBatchesRequeued': recovered,
+        'labelsUpdated': labels_updated if args.execute else 0,
         'selectedForThisRun': len(selected), 'pilot': args.pilot_limit is not None or bool(args.from_file),
         'mode': 'execute' if args.execute else 'prepare_only', 'plannedCalls': len(planned), 'callLimit': args.max_calls,
         'dailyRequestHardLimit': DAILY_REQUEST_HARD_LIMIT,
@@ -200,7 +218,7 @@ def main():
         'coverageComplete': args.execute and len(reviewed) == len(items) and not uncertain,
         'reviews': reviewed, 'unreviewedIds': [i['id'] for i in items if i['id'] not in {r['id'] for r in reviewed}],
         'proposedGrades': {g: sum(r['proposedGrade'] == g for r in reviewed) for g in 'ABC'},
-        'boundary': 'Each row gets a result or explicit unreviewed status. Classification uses supplied feed excerpts only, not invented full-text evidence. Proposed ABC requires official verification; metadata-only cannot establish quantitative claims. No paper notification, no original article/seen-state update, no canonical radar write. 18:00 is a cutoff, not end of calendar day; retained unreviewed late arrivals are included next run.'}
+        'boundary': 'Push-owned ABC tag suggestions use supplied feed excerpts only. Metadata-only cannot establish a grade. Keywords, collection state and delivery state are unchanged. Unreviewed, stale and failed rows receive no ABC tag. Later ingestion rounds resume retained pending work within the same shared request limits.'}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     public = {k: v for k, v in report.items() if k not in ('reviews', 'unreviewedIds', 'callReceipts')}
