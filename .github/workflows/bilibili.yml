@@ -1,0 +1,117 @@
+name: "Module: Bilibili uploads"
+
+on:
+  push:
+    branches: [main]
+    paths: [bilibili/subscriptions.json]
+  workflow_dispatch:
+    inputs:
+      uids:
+        description: Optional comma-separated UIDs; does not change subscriptions
+        type: string
+        default: ''
+      audit_only:
+        description: Inspect the notification baseline without collection or sending
+        type: boolean
+        default: false
+  schedule:
+    - cron: '23 0,12 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bilibili-collection
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      uids: ${{ steps.list.outputs.uids }}
+    defaults:
+      run:
+        working-directory: bilibili
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: list
+        env:
+          REQUESTED_UIDS: ${{ inputs.uids }}
+        run: node scripts/subscriptions.mjs
+
+  collect:
+    needs: prepare
+    if: needs.prepare.outputs.uids != '[]' && inputs.audit_only != true
+    runs-on: macos-15
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        uid: ${{ fromJSON(needs.prepare.outputs.uids) }}
+    env:
+      COLLECT_UID: ${{ matrix.uid }}
+    defaults:
+      run:
+        working-directory: bilibili
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test/*.test.mjs
+      - name: Collect verified anonymous metadata
+        id: collect
+        run: node scripts/collect.mjs
+      - name: Publish verified snapshot
+        if: steps.collect.outputs.updated == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/publish.mjs
+      - name: Report unavailable collection
+        if: steps.collect.outputs.updated != 'true'
+        run: exit 1
+
+  notify:
+    needs: [prepare, collect]
+    if: always() && !cancelled() && needs.prepare.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5
+      - name: Track uploads or inspect the baseline
+        env:
+          ENV_TEXT: ${{ secrets.PUSH_ENV_FILE }}
+          AUDIT_ONLY: ${{ inputs.audit_only }}
+          RUN_MODE: cloud
+          TZ: Asia/Shanghai
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$ENV_TEXT" || { echo '::error::Push configuration is unavailable'; exit 1; }
+          umask 077
+          trap 'rm -f .env' EXIT
+          printf '%s\n' "$ENV_TEXT" | tr -d '\r' | grep -Ev '^(HTTP_PROXY|HTTPS_PROXY|http_proxy|https_proxy|ALL_PROXY|all_proxy|NO_PROXY|no_proxy)=' > .env
+          if [ "$AUDIT_ONLY" = 'true' ]; then
+            python scripts/notify_bilibili.py --audit-only
+          else
+            python scripts/notify_bilibili.py
+          fi

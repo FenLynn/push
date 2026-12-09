@@ -1,0 +1,23 @@
+name: Verify Bilibili module
+on:
+  push:
+    paths: ['bilibili/**', 'scripts/notify_bilibili.py', 'tests/test_bilibili.py', '.github/workflows/bilibili*.yml']
+  pull_request:
+    paths: ['bilibili/**', 'scripts/notify_bilibili.py', 'tests/test_bilibili.py', '.github/workflows/bilibili*.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test bilibili/test/*.test.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 pytest==8.4.2
+      - run: python -m pytest tests/test_bilibili.py -q

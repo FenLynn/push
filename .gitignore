@@ -47,3 +47,6 @@ Thumbs.db
 # Game data (if private)
 game.txt
 tmp_audit.py
+
+# Bilibili collector diagnostics stay local; only public metadata is tracked.
+/bilibili/results/

@@ -15,6 +15,7 @@
 
 - `core/`：配置、调度、日志和消息生成等核心逻辑。
 - `sources/`：各业务数据源。
+- `bilibili/`：[匿名 UP 主投稿采集、TV 快照与新增通知](bilibili/README.md)。
 - `channels/`：消息投递渠道。
 - `scripts/`：GitHub Actions 和维护脚本。
 - `.github/workflows/`：各模块的 GitHub Actions 工作流。

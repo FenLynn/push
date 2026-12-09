@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "uid": "456664753",
+  "authorName": "央视新闻",
+  "source": "github-actions-grpc",
+  "authMode": "anonymous",
+  "fetchedAt": 1796805907312,
+  "verificationRun": "https://github.com/FenLynn/tv-bilibili-probe/actions/runs/48263765302",
+  "items": [
+    {
+      "kind": "video",
+      "id": "BV1gTCqzLEGj",
+      "name": "歼-35A真机静态首秀！试飞员郑鑫带你近距离直击",
+      "published": 1796803228,
+      "ownerUid": "456664753",
+      "exclusive": false
+    },
+    {
+      "kind": "video",
+      "id": "BV1CQCYzZESS",
+      "name": "大国重器上新！强流重离子加速器通过国家验收",
+      "published": 1796797874,
+      "ownerUid": "456664753",
+      "exclusive": false
+    },
+    {
+      "kind": "video",
+      "id": "BV1BdCbzzEoG",
+      "name": "深圳开始宠宠宠宠宠宠宠宠宠宠宠宠鸟模式",
+      "published": 1796788800,
+      "ownerUid": "456664753",
+      "exclusive": false
+    },
+    {
+      "kind": "video",
+      "id": "BV1pUCbzLEzq",
+      "name": "阿联酋“骑士”飞行表演队：希望我们的表演让中国观众兴奋",
+      "published": 1796740395,
+      "ownerUid": "456664753",
+      "exclusive": false
+    },
+    {
+      "kind": "video",
+      "id": "BV1WsC8zSEre",
+      "name": "秒发朋友圈！看中国航展的智慧保障",
+      "published": 1796738364,
+      "ownerUid": "456664753",
+      "exclusive": false
+    },
+    {
+      "kind": "video",
+      "id": "BV1rhC8z1EE8",
+      "name": "抬头看八一飞行表演队画彩虹！",
+      "published": 1796737335,
+      "ownerUid": "456664753",
+      "exclusive": false
+    },
+    {
+      "kind": "video",
+      "id": "BV1jCkZz7ENX",
+      "name": "反诈关键就在开始那一刻",
+      "published": 1796724900,
+      "ownerUid": "456664753",
+      "exclusive": false
+    },
+    {
+      "kind": "video",
+      "id": "BV1cjkfzREjM",
+      "name": "4K看战机穿云破雾舞长空",
+      "published": 1796715000,
+      "ownerUid": "456664753",
+      "exclusive": false
+    },
+    {
+      "kind": "video",
+      "id": "BV1Pukfz8EuR",
+      "name": "跨越74年的护航！当24岁牺牲的英雄孙生禄来到航展",
+      "published": 1796714400,
+      "ownerUid": "456664753",
+      "exclusive": false
+    },
+    {
+      "kind": "video",
+      "id": "BV1HLkfzxEKD",
+      "name": "女飞行员何晓莉聊起队徽，满满自豪感",
+      "published": 1796712734,
+      "ownerUid": "456664753",
+      "exclusive": false
+    },
+    {
+      "kind": "video",
+      "id": "BV1T6kozhEKb",
+      "name": "独家视角看八一飞行表演队的精彩瞬间",
+      "published": 1796696896,
+      "ownerUid": "456664753",
+      "exclusive": false
+    }
+  ]
+}
