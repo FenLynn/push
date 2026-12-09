@@ -1,4 +1,5 @@
 name: "Module: Bilibili uploads"
+run-name: ${{ inputs.schedule_slot && format('Bilibili collection {0}', inputs.schedule_slot) || 'Bilibili read-only audit' }}
 
 on:
   workflow_dispatch:
@@ -11,8 +12,10 @@ on:
         description: Inspect the notification baseline without collection or sending
         type: boolean
         default: false
-  schedule:
-    - cron: '23 0,12 * * *'
+      schedule_slot:
+        description: Exact planned UTC slot from auto-scheduler; manual repairs must be same-day
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -27,6 +30,7 @@ jobs:
     timeout-minutes: 2
     outputs:
       uids: ${{ steps.list.outputs.uids }}
+      claimed: ${{ steps.list.outputs.claimed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,11 +43,22 @@ jobs:
         env:
           REQUESTED_UIDS: ${{ inputs.uids }}
           ENV_TEXT: ${{ secrets.PUSH_ENV_FILE }}
-        run: python scripts/bilibili_registry.py
+          SCHEDULE_SLOT: ${{ inputs.schedule_slot }}
+          AUDIT_ONLY: ${{ inputs.audit_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f .env' EXIT
+          printf '%s\n' "$ENV_TEXT" | tr -d '\r' | grep -Ev '^(HTTP_PROXY|HTTPS_PROXY|http_proxy|https_proxy|ALL_PROXY|all_proxy|NO_PROXY|no_proxy)=' > .env
+          python scripts/bilibili_schedule.py
+          if ! grep -q '^claimed=false$' "$GITHUB_OUTPUT"; then
+            python scripts/bilibili_registry.py
+          fi
 
   collect:
     needs: prepare
-    if: needs.prepare.outputs.uids != '[]' && inputs.audit_only != true
+    if: needs.prepare.outputs.claimed == 'true' && needs.prepare.outputs.uids != '[]' && inputs.audit_only != true
     runs-on: macos-15
     timeout-minutes: 5
     permissions:
@@ -80,7 +95,7 @@ jobs:
 
   notify:
     needs: [prepare, collect]
-    if: always() && !cancelled() && needs.prepare.result == 'success'
+    if: always() && !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.claimed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
