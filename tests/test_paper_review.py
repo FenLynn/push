@@ -108,7 +108,34 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(worker_two.calls_today('2026-12-09'), 18)
         self.assertIsNone(worker_one.claim([self.item('nineteenth')], '2026-12-09', 999999))
         self.assertIsNone(worker_two.claim([self.item('manual-pilot')], '2026-12-09', 18))
+        # A Beijing midnight must not bypass the provider's Pacific daily quota.
+        self.assertIsNone(worker_two.claim([self.item('next-day')], '2026-12-10', 18))
+        db.execute("UPDATE paper_review_batches SET updated_at=datetime('now','-26 hours')")
         self.assertTrue(worker_two.claim([self.item('next-day')], '2026-12-10', 18))
+
+    def test_operator_http503_release_preserves_quota_and_input(self):
+        db = sqlite3.connect(':memory:')
+        db.row_factory = sqlite3.Row
+        def query(sql, params):
+            cursor = db.execute(sql, params)
+            rows = [dict(r) for r in cursor.fetchall()]
+            db.commit()
+            return {'success': True, 'data': [{'results': rows}]}
+        store = ReviewStore(query)
+        store.ensure()
+        item = self.item()
+        key = store.claim([item], '2026-12-09', 18)
+        with self.assertRaises(ValueError):
+            store.authorize_http_retry(key, 504, 'https://github.com/FenLynn/push/actions/runs/123')
+        released = store.authorize_http_retry(key, 503, 'https://github.com/FenLynn/push/actions/runs/123')
+        self.assertNotIn(item['fingerprint'], store.blocked_fingerprints())
+        self.assertEqual(store.calls_today('2026-12-09'), 1)
+        preserved = store.rows('SELECT * FROM paper_review_batches WHERE batch_id=?', [released])[0]
+        self.assertEqual(json.loads(preserved['input_json']), [item])
+        self.assertFalse(json.loads(preserved['output_json'])['quotaRefunded'])
+        self.assertIsNone(store.claim([item], '2026-12-09', 1))
+        self.assertEqual(store.claim([item], '2026-12-09', 18), key)
+        self.assertEqual(store.calls_today('2026-12-09'), 2)
 
     def test_checkpoint_failure_prevents_reservation(self):
         store = ReviewStore(lambda sql, params: {'success': False})

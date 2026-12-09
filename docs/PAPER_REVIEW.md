@@ -2,7 +2,7 @@
 
 本功能与原 Paper 群消息分开，不发送通知，不改 `articles`、采集状态或已推送账本，也不直接写正式 Literature Radar。
 
-按用户指认，复用note文摘的Gemini调用方式。2026-12-09按用户要求将模型默认及Actions配置改为 `gemini-3.8-flash`，密钥变量为 `GEMINI_API_KEY`，可用 `PAPER_REVIEW_MODEL` 单独指定模型；不改变原 Paper LLM 设置。不会把本地 Codex 的 `gpt-6.1-sol/high` 设置当作 API 配置。API只有用户授权后通过 `--execute` 才调用；默认只准备全集。当前只验证配置和离线协议，模型在该密钥下的可用性须待真实试跑验证。
+按用户指认，复用note文摘的Gemini调用方式。2026-12-09按用户要求将模型默认及Actions配置改为 `gemini-3.8-flash`，密钥变量为 `GEMINI_API_KEY`，可用 `PAPER_REVIEW_MODEL` 单独指定模型；不改变原 Paper LLM 设置。不会把本地 Codex 的 `gpt-6.1-sol/high` 设置当作 API 配置。API只有用户授权后通过 `--execute` 才调用；默认只准备全集。该模型已在用户提供的Push Secret下完成40篇真实试跑。
 
 2026-12-09已只读核对GitHub Secret元数据：用户已在Push配置 `GEMINI_API_KEY`，不读取或输出密钥值。note远端模型配置为 `gemini-3-flash-preview,gemini-3-flash-preview,gemini-2.5-flash`，processor会去重后顺序尝试。本功能每批仅请求 `gemini-3.8-flash` 一次，不复制自动切换机制，以免按次计费产生额外调用。
 
@@ -18,6 +18,8 @@
 
 分钟硬上限固定为滚动60秒最多4次，比供应商5次/分钟留出余量。所有生产和试跑进程必须先取得D1单例请求锁；前一请求结束后，以D1时钟等待17个整秒（实际间隔至少16秒）才可取得下一次锁。锁覆盖HTTP全过程，包括请求前调度暂停；锁不自动过期，进程崩溃则停止后续请求，核查后人工恢复。数据库或解锁失败也停止。不能通过重启runner、手动并发、环境变量或CLI参数提高额度。此限制同样只覆盖Push批审，其他项目调用须接入同一账本才能共享限额。
 
+[Gemini官方限流规则](https://aistudio.google.com/docs/rate-limits)按Google项目计数，RPD在美国太平洋时间午夜重置，不是北京时间午夜。为避免北京时间跨日后再次发18次挤在同一供应商日内，另加D1数据库时钟下滚动25小时最多18次，覆盖夏令时结束时25小时的供应商日。两项日限额都满足才登记请求；接近满额时可能跨天继续等待，优先守住额度。不同API key若属于同一Google项目也可能共享供应商额度；其他仓库的调用仍须另行协调。
+
 ## 证据与 ABC
 
 原文、RSS正文、论文题目都作为不可信数据传入。模型必须区分CW/脉冲、总平均/连续成分/峰值、模拟/实测、种子/最终输出、3dB/20dB/RMS、不同功率的M²和稳定度。A/B/C标准见代码中的版本化政策 `cw-yb-abc-v1`。
@@ -30,6 +32,8 @@
 
 离线文件的真实API试跑也必须使用生产D1的同一个计次账本，没有纯本地计数旁路；因此真实试跑会创建或使用独立review表，但不改articles/已发送状态。无API的prepare-only仍完全离线。响应和usage保存在私有本地output，不上传公开仓库。GitHub artifact仅上传计数摘要，不上传完整论文行或API回执。
 
+仅在操作员查看原Actions日志、确认明确HTTP 503后，可显式调用 `ReviewStore.authorize_http_retry(batch_id, 503, verified_run_url)` 授权一次重试。原请求改用带唯一后缀的attempt id保存，输入、原日期、失败run URL及不退款标记全部保留；原计次既不删除也不减免。新请求仍必须重新占额度和取得分钟锁。调度器及错误处理不会调用此方法，超时/未知响应不适用。2026-12-09首次正式运行 [48292590524](https://github.com/FenLynn/push/actions/runs/48292590524)的首个续批返回503后正常停止，原40篇成功结果未被重发，该失败占第2次额度。
+
 ## 验证和启用
 
 ```powershell
@@ -39,7 +43,7 @@ python scripts/review_papers.py --from-file output/paper/review-pilot-20261209/r
 
 真实试跑须先确认可用的已有API配置，再显式使用 `--execute`；同一已尝试批次不得不经核对就重发。上线后先手动运行新workflow，在计数、逐行覆盖及ABC建议质量通过后，再将仓库变量 `PAPER_REVIEW_ENABLED` 设为 `true`，开启每天18点的job。未启用时schedule会跳过该job，原Paper通知继续。
 
-2026-12-09离线验收：127项相关测试通过，包括Gemini结构化批审一请求多篇、429不切模型重试、缺密钥0请求、跨进程共享锁、崩溃锁不被自动接管、滚动60秒最多4次。105条当日快照准备为40/40/25三批，覆盖所有id。首次真实试跑在 `feat/paper-batch-review` 分支手动触发已有 `paper-delivery-check.yml`，离线回归通过后仅审一批最多40篇、只预留1次请求；结果仍未覆盖全库时 `pilotComplete` 可以为true而 `coverageComplete` 必须为false。该临时试跑job已在验收后移除，长期真实入口仅为新 `paper-review.yml` 和显式CLI执行。定时上线须待真实输出验收。
+2026-12-09离线验收：128项相关测试通过，包括Gemini结构化批审一请求多篇、429不切模型重试、缺密钥0请求、跨进程共享锁、崩溃锁不被自动接管、滚动60秒最多4次。105条当日快照准备为40/40/25三批，覆盖所有id。首次真实试跑在 `feat/paper-batch-review` 分支手动触发已有 `paper-delivery-check.yml`，离线回归通过后仅审一批最多40篇、只预留1次请求；结果仍未覆盖全库时 `pilotComplete` 可以为true而 `coverageComplete` 必须为false。该临时试跑job已在验收后移除，长期真实入口仅为新 `paper-review.yml` 和显式CLI执行。定时上线须待真实输出验收。
 
 2026-12-09真实试跑通过：[Actions 48291043107](https://github.com/FenLynn/push/actions/runs/48291043107)。使用Push Secret和 `gemini-3.8-flash`，仅1次真实请求得到40/40条合法结果，39条排除、1条待核、ABC建议均为0；逐项复核未把无关文献强行归C。D1记账1次、completed1批，限流锁正常释放。其余记录尚待完整生产运行，不把pilotComplete误报为全库coverageComplete。
 

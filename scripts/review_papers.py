@@ -12,7 +12,7 @@ from datetime import datetime
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.paper_review import (BJT, POLICY, ReviewStore, prepare, batches, validate,
                               response_json, DAILY_REQUEST_HARD_LIMIT,
-                              MINUTE_REQUEST_HARD_LIMIT, REQUEST_SPACING_SECONDS)
+                              MINUTE_REQUEST_HARD_LIMIT, REQUEST_SPACING_SECONDS, ROLLING_QUOTA_HOURS)
 
 
 def review_settings():
@@ -159,6 +159,7 @@ def main():
         'selectedForThisRun': len(selected), 'pilot': args.pilot_limit is not None or bool(args.from_file),
         'mode': 'execute' if args.execute else 'prepare_only', 'plannedCalls': len(planned), 'callLimit': args.max_calls,
         'dailyRequestHardLimit': DAILY_REQUEST_HARD_LIMIT,
+        'rollingQuotaHours': ROLLING_QUOTA_HOURS,
         'minuteRequestHardLimit': MINUTE_REQUEST_HARD_LIMIT,
         'secondsAfterPreviousRequest': REQUEST_SPACING_SECONDS,
         'quotaTimezone': 'Asia/Shanghai',
