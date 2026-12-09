@@ -177,6 +177,40 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             store.claim([self.item()], '2026-12-09', 18)
 
+    def test_user_authorized_unknown_retry_preserves_quota_and_unknown_outcome(self):
+        db = sqlite3.connect(':memory:')
+        db.row_factory = sqlite3.Row
+        def query(sql, params):
+            cursor = db.execute(sql, params)
+            rows = [dict(r) for r in cursor.fetchall()]
+            db.commit()
+            return {'success': True, 'data': [{'results': rows}]}
+        store = ReviewStore(query)
+        store.ensure()
+        item = self.item()
+        batch = store.claim([item], '2026-12-09', 18)
+        note = 'User explicitly approves repeat billing while keeping every previous paid reservation.'
+        run = 'https://github.com/FenLynn/push/actions/runs/123'
+        self.assertEqual(store.recover_overloaded(), 0)
+        with self.assertRaises(ValueError):
+            store.authorize_uncertain_retry(batch, run, '')
+        self.assertIn(item['fingerprint'], store.blocked_fingerprints())
+        released = store.authorize_uncertain_retry(batch, run, note)
+        self.assertEqual(store.calls_today('2026-12-09'), 1)
+        self.assertNotIn(item['fingerprint'], store.blocked_fingerprints())
+        row = store.rows('SELECT * FROM paper_review_batches WHERE batch_id=?', [released])[0]
+        self.assertEqual(json.loads(row['input_json']), [item])
+        self.assertEqual(row['day'], '2026-12-09')
+        audit = json.loads(row['output_json'])
+        self.assertEqual(audit['originalOutcome'], 'unknown')
+        self.assertFalse(audit['quotaRefunded'])
+        self.assertNotIn('httpStatus', audit)
+        with self.assertRaises(RuntimeError):
+            store.authorize_uncertain_retry(batch, run, note)
+        self.assertIsNone(store.claim([item], '2026-12-09', 1))
+        self.assertEqual(store.claim([item], '2026-12-09', 18), batch)
+        self.assertEqual(store.calls_today('2026-12-09'), 2)
+
     def test_shared_gate_spaces_actual_calls_and_never_expires_crashed_owner(self):
         from core.paper_review import MINUTE_REQUEST_HARD_LIMIT, REQUEST_SPACING_SECONDS
         self.assertEqual(MINUTE_REQUEST_HARD_LIMIT, 4)

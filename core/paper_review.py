@@ -170,8 +170,31 @@ class ReviewStore:
     def blocked_fingerprints(self):
         # A timeout/crash/invalid response can still have consumed a paid request.
         return {item['fingerprint'] for row in self.rows(
-            "SELECT input_json FROM paper_review_batches WHERE status NOT IN ('completed','released_http_failure')")
+            "SELECT input_json FROM paper_review_batches WHERE status NOT IN ('completed','released_http_failure','released_user_authorized_retry')")
                 for item in json.loads(row['input_json'])}
+
+    def authorize_uncertain_retry(self, batch_id, verified_run_url, authorization_note):
+        """Explicit operator entry point after the user approves possible re-billing.
+
+        Never called by scheduled recovery. Preserve the unresolved attempt and
+        its quota, without inventing an HTTP status or claiming no charge occurred.
+        The operator must verify the old job is completed and no request is active.
+        """
+        if not re.fullmatch(r'https://github.com/FenLynn/push/actions/runs/[0-9]+', verified_run_url):
+            raise ValueError('Verified completed run URL required')
+        if not isinstance(authorization_note, str) or len(authorization_note.strip()) < 20:
+            raise ValueError('Explicit user authorization for possible repeat billing required')
+        audit = {'originalOutcome': 'unknown', 'verifiedRun': verified_run_url,
+                 'userAuthorization': authorization_note.strip(),
+                 'operatorAuthorizedRetryAt': datetime.now(BJT).isoformat(), 'quotaRefunded': False}
+        released_id = batch_id + '-user-released-' + uuid.uuid4().hex
+        rows = self.rows('''UPDATE paper_review_batches
+            SET batch_id=?,status='released_user_authorized_retry',output_json=?
+            WHERE batch_id=? AND status='started' AND output_json='' RETURNING batch_id''',
+            [released_id, json.dumps(audit, ensure_ascii=False), batch_id])
+        if not rows:
+            raise RuntimeError('Original unresolved reservation not found; no retry authorized')
+        return released_id
 
     def authorize_http_retry(self, batch_id, http_status, verified_run_url):
         """Operator-only recovery after inspecting an explicit HTTP 503 receipt.

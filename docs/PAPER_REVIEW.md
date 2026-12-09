@@ -46,6 +46,10 @@ HTTP失败会在原started请求行中保存小型 `failureReceipt`（HTTP状态
 
 ## 验证和启用
 
+用户明确同意保留原计次再次付费后，操作员可使用 `authorize_uncertain_retry` 处理无可用响应的旧批次。必须先核对旧Actions已结束、共享锁空闲、D1没有成功结果；审计记录保留原状态为unknown、用户授权说明、原run URL、输入、原日期及不退款标记。它独立于503恢复，不把未知响应伪造成503，不会由调度器自动调用。新请求仍重新计次并受全部硬上限约束。
+
+2026-12-09后续运行 [48337731757](https://github.com/FenLynn/push/actions/runs/48337731757)成功补审20/20篇，累计60/105篇完成，总计7次请求；Actions因整体仍剩45篇而返回未完成，不代表这次API失败。用户随后明确授权对旧未知响应40篇保留全部原计次并用1～2次请求补审。为减少长批次等待造成的不确定响应，补审按20篇分批，单次读取等待由120秒增至240秒（仍只发1个HTTP请求）；工作流总时长增至90分钟以容纳受限分批，不增加次数或定时频次。
+
 ```powershell
 python -m unittest tests.test_paper_review -v
 python scripts/review_papers.py --from-file output/paper/review-pilot-20261209/rows.json --output output/paper/review-pilot-20261209/prepared.json
