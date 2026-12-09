@@ -7,10 +7,25 @@ on:
         description: '由调度器传入的唯一计划槽位；手动运行留空'
         required: false
         default: ''
+      tag_mode:
+        description: 'ABC标签：process=采集后有限批审，sync_only=只同步既有结果（不调用模型）'
+        type: choice
+        default: process
+        options:
+          - process
+          - sync_only
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-rss-pipeline
+  cancel-in-progress: false
 
 jobs:
   fetch-and-store:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     
     steps:
     - name: Checkout code
@@ -43,8 +58,53 @@ jobs:
       run: python scripts/generate_feeds_json.py
 
     - name: Run Fetch Script
+      id: ingest
       if: steps.claim-scheduled-slot.outputs.claimed == 'true'
       run: python scripts/fetch_to_d1.py
+
+    - name: Assign ABC tags to new and pending Push papers
+      id: abc-tags
+      if: steps.claim-scheduled-slot.outputs.claimed == 'true' && steps.ingest.outcome == 'success'
+      continue-on-error: true
+      env:
+        TAG_MODE: ${{ inputs.tag_mode || 'process' }}
+        GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        PAPER_REVIEW_MODEL: gemini-3.8-flash
+        CLOUDFLARE_D1_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_D1_ACCOUNT_ID }}
+        CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+      run: |
+        if [ "$TAG_MODE" = 'sync_only' ]; then
+          python scripts/review_papers.py --sync-only --no-dotenv
+        else
+          python scripts/review_papers.py --execute --no-dotenv --batch-size 40 --max-calls 2
+        fi
+
+    - name: Refresh ABC metadata in the existing optics snapshot
+      id: abc-snapshot
+      if: always() && steps.claim-scheduled-slot.outputs.claimed == 'true' && steps.ingest.outcome == 'success'
+      continue-on-error: true
+      run: python scripts/export_paper_labels.py --publish
+
+    - name: Preserve ABC counts only
+      if: always() && steps.claim-scheduled-slot.outputs.claimed == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: paper-abc-status-${{ github.run_id }}-${{ github.run_attempt }}
+        path: output/paper/review/status.json
+        if-no-files-found: ignore
+        retention-days: 30
+
+    - name: Report ABC stage outcomes
+      if: always() && steps.claim-scheduled-slot.outputs.claimed == 'true'
+      env:
+        TAG_RESULT: ${{ steps.abc-tags.outcome }}
+        SNAPSHOT_RESULT: ${{ steps.abc-snapshot.outcome }}
+      run: |
+        echo "ABC tagging: $TAG_RESULT; snapshot refresh: $SNAPSHOT_RESULT"
+        if [ "$TAG_RESULT" != 'success' ] || [ "$SNAPSHOT_RESULT" != 'success' ]; then
+          echo '::warning::ABC tags are incomplete or unavailable; RSS data remains collected. Inspect tag counts before claiming coverage.'
+        fi
 
     - name: Print Ingest Audit Summary
       if: always() && steps.claim-scheduled-slot.outputs.claimed == 'true'

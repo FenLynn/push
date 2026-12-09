@@ -32,7 +32,9 @@ class ReviewTests(unittest.TestCase):
         item = self.item(content='')
         row = {'id': 'one', 'status': 'candidate', 'proposedGrade': 'A', 'reason': 'r', 'summary': 's', 'missing': []}
         result = validate({'reviews': [row]}, [item])
-        self.assertIsNone(result[0]['canonicalGrade'])
+        self.assertNotIn('canonicalGrade', result[0])
+        self.assertNotIn('officialVerificationRequired', result[0])
+        self.assertEqual(result[0]['scope'], 'push_abc_labels')
         self.assertIsNone(result[0]['proposedGrade'])
         self.assertEqual(result[0]['status'], 'pending')
         with self.assertRaises(ValueError):

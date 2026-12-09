@@ -27,6 +27,8 @@ try:
     from core.d1_client import D1Client
     from core.kv_client import CloudflareKVClient
     from core.paper_feed_sources import fetch_supported_feed
+    from core.paper_review import prepare as prepare_review
+    from core.paper_labels import PaperLabelStore, refresh_snapshot as refresh_tag_snapshot
     
     # Load .env explicitly for local run
     load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), '.env'))
@@ -1487,7 +1489,8 @@ def normalize_snapshot_row(row, keywords):
         'issue': issue,
         'pages': pages,
         'metadataSource': metadata_source,
-        'keywords': keyword_hits
+        'keywords': keyword_hits,
+        'reviewFingerprint': prepare_review([row])[0]['fingerprint'] if row.get('id') else None
     }
 
 
@@ -1496,7 +1499,7 @@ def build_optics_snapshot(d1_client):
         d1_client,
         """
                 SELECT id, title, link, published_at, created_at, source_name, source_type, content,
-                             doi, authors, volume, issue, pages, metadata_source
+                             doi, authors, volume, issue, pages, metadata_source, first_seen_at
         FROM articles
         WHERE source_type = ?
                     AND COALESCE(ingest_finalized_at, '') != ''
@@ -1540,9 +1543,12 @@ def build_optics_snapshot(d1_client):
         }
     }
 
-    payload_text = json.dumps(snapshot, ensure_ascii=False, separators=(',', ':'))
-    snapshot['meta']['etag'] = hashlib.md5(payload_text.encode('utf-8')).hexdigest()
-    return snapshot
+    try:
+        labels, availability = PaperLabelStore(d1_client.query).labels([item['id'] for item in items])
+    except (RuntimeError, ValueError):
+        labels, availability = {}, 'unavailable'
+        print('ABC label read unavailable; RSS collection continues without inventing labels.')
+    return refresh_tag_snapshot(snapshot, labels, availability)
 
 
 def save_snapshot_file(snapshot):
