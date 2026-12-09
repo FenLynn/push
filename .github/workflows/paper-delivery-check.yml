@@ -6,6 +6,8 @@ on:
     paths:
       - 'sources/paper/**'
       - 'core/paper_delivery.py'
+      - 'core/paper_review.py'
+      - 'scripts/review_papers.py'
       - 'core/notification_delivery.py'
       - 'core/runtime_env.py'
       - 'core/task_scheduler.py'
@@ -27,6 +29,8 @@ on:
     paths:
       - 'sources/paper/**'
       - 'core/paper_delivery.py'
+      - 'core/paper_review.py'
+      - 'scripts/review_papers.py'
       - 'core/notification_delivery.py'
       - 'core/runtime_env.py'
       - 'core/task_scheduler.py'
@@ -52,4 +56,36 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt pytest
       - name: Offline delivery and source regressions (no production secrets)
-        run: python -m pytest tests/test_notification_delivery.py tests/test_market_alerts.py tests/test_watchdog.py tests/test_game_live.py tests/test_game_health.py tests/test_claim_scheduled_job.py tests/test_paper_delivery.py tests/test_paper_dedup.py tests/test_paper_feed_sources.py tests/test_paper_feed_integration.py tests/test_main_delivery_status.py -q
+        run: python -m pytest tests/test_notification_delivery.py tests/test_market_alerts.py tests/test_watchdog.py tests/test_game_live.py tests/test_game_health.py tests/test_claim_scheduled_job.py tests/test_paper_delivery.py tests/test_paper_dedup.py tests/test_paper_feed_sources.py tests/test_paper_feed_integration.py tests/test_main_delivery_status.py tests/test_paper_review.py -q
+
+  # Use an already registered workflow to test the feature ref BEFORE merging.
+  # This never runs on PRs, pushes, the default branch, or scheduled executions.
+  review-api-trial:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/paper-batch-review'
+    needs: offline-delivery
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: paper-abc-review
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.2.1
+      - name: Single paid batch, charged to the production shared quota
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PAPER_REVIEW_MODEL: gemini-3.8-flash
+          CLOUDFLARE_D1_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_D1_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+        run: python scripts/review_papers.py --execute --since 2026-12-09 --batch-size 40 --max-calls 1 --pilot-limit 40
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paper-review-trial-status-${{ github.run_id }}
+          path: output/paper/review/status.json
+          if-no-files-found: warn
+          retention-days: 30

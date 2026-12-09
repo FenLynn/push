@@ -1,0 +1,45 @@
+name: Paper ABC batch screening
+
+on:
+  schedule:
+    - cron: '0 10 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-abc-review
+  cancel-in-progress: false
+
+jobs:
+  review:
+    # Enable only after the first real-API trial validates the existing secret.
+    if: github.event_name == 'workflow_dispatch' || vars.PAPER_REVIEW_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ./.github/actions/load-dotenv
+        with:
+          env_text: ${{ secrets.PUSH_ENV_FILE }}
+      - run: pip install requests==2.32.5 python-dotenv==1.2.1
+      - name: Review all retained unreviewed articles since rollout
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PAPER_REVIEW_MODEL: gemini-3.8-flash
+          CLOUDFLARE_D1_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_D1_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+        run: python scripts/review_papers.py --execute --since 2026-12-09 --batch-size 40 --max-calls 6
+      - name: Preserve counts only, never API receipts or full paper records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-review-status-${{ github.run_id }}
+          path: output/paper/review/status.json
+          if-no-files-found: warn
+          retention-days: 30
