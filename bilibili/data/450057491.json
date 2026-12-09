@@ -1,10 +1,11 @@
 {
   "schemaVersion": 1,
   "uid": "450057491",
+  "authorName": "新雨_Paul",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1796794628977,
-  "verificationRun": "https://github.com/FenLynn/tv-bilibili-probe/actions/runs/48237358874",
+  "fetchedAt": 1796812709155,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/48282789856",
   "items": [
     {
       "kind": "video",
@@ -76,7 +77,7 @@
       "name": "【直播回放】充电专属直播8月：比叡号沉没相关延伸",
       "published": 1789376761,
       "ownerUid": "450057491",
-      "exclusive": false
+      "exclusive": true
     },
     {
       "kind": "video",
@@ -100,7 +101,7 @@
       "name": "【直播回放】充电专属直播7月：频道AI使用话题+连麦",
       "published": 1785743688,
       "ownerUid": "450057491",
-      "exclusive": false
+      "exclusive": true
     },
     {
       "kind": "video",
@@ -116,7 +117,7 @@
       "name": "【直播回放】充电专属直播六月：唠嗑儿+连麦",
       "published": 1784535416,
       "ownerUid": "450057491",
-      "exclusive": false
+      "exclusive": true
     },
     {
       "kind": "video",
@@ -148,6 +149,14 @@
       "name": "【战藻录读解·5】意大利向日军求援？被美国妇女打死的飞行员要如何晋升？",
       "published": 1781754492,
       "ownerUid": "450057491",
+      "exclusive": true
+    },
+    {
+      "kind": "video",
+      "id": "BV1RREC6FEGN",
+      "name": "二战阴影下的两届世界杯：1934与1938",
+      "published": 1781251200,
+      "ownerUid": "450057491",
       "exclusive": false
     },
     {
@@ -156,7 +165,7 @@
       "name": "【直播回放】充电专属直播五月：瓜岛29视频讨论；讨论“军史圈”的拉踩问题",
       "published": 1780931559,
       "ownerUid": "450057491",
-      "exclusive": false
+      "exclusive": true
     },
     {
       "kind": "video",
@@ -172,7 +181,7 @@
       "name": "【战藻录读解·4】日军为何在中途岛惨败？联合舰队参谋长的分析",
       "published": 1778904000,
       "ownerUid": "450057491",
-      "exclusive": false
+      "exclusive": true
     },
     {
       "kind": "video",
@@ -180,7 +189,7 @@
       "name": "【直播回放】充电专属直播四月：大和号相关内容",
       "published": 1778299067,
       "ownerUid": "450057491",
-      "exclusive": false
+      "exclusive": true
     },
     {
       "kind": "video",
