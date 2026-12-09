@@ -5,6 +5,9 @@ import tempfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from contextlib import redirect_stdout
+from datetime import datetime
+import io
 from unittest.mock import patch, Mock
 from core.paper_review import prepare, batches, validate, ReviewStore
 
@@ -270,6 +273,63 @@ class ReviewTests(unittest.TestCase):
                 reserved = list(workers.map(claim, range(40)))
             self.assertEqual(sum(key is not None for key in reserved), 18)
             self.assertEqual(ReviewStore(query).calls_today('2026-12-09'), 18)
+
+    def test_cli_resumes_overload_later_without_resending_completed_papers(self):
+        from core.paper_review import BJT
+        from scripts.review_papers import main
+        db = sqlite3.connect(':memory:')
+        db.row_factory = sqlite3.Row
+        gate_time = [1000000]
+        db.create_function('unixepoch', 0, lambda: gate_time[0])
+        def advance_clock(seconds):
+            gate_time[0] += seconds
+        def query(sql, params):
+            cursor = db.execute(sql, params)
+            rows = [dict(r) for r in cursor.fetchall()]
+            db.commit()
+            return {'success': True, 'data': [{'results': rows}]}
+        def success(identity):
+            response = Mock(status_code=200)
+            response.json.return_value = {'candidates': [{'finishReason': 'STOP', 'content': {'parts': [
+                {'text': json.dumps({'reviews': [{'id': identity, 'status': 'exclude', 'proposedGrade': None,
+                    'reason': '无关', 'summary': '', 'missing': []}]})}]}}]}
+            return response
+        failure = Mock(status_code=503)
+        failure.json.return_value = {'error': {'status': 'UNAVAILABLE', 'message': 'High demand'}}
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'input.json'
+            output = Path(directory) / 'results' / 'latest.json'
+            source.write_text(json.dumps([{'id': 'one'}, {'id': 'two'}]), encoding='utf-8')
+            arguments = ['review_papers.py', '--execute', '--from-file', str(source),
+                         '--output', str(output), '--batch-size', '1', '--max-calls', '18']
+            with patch('core.d1_client.D1Client', return_value=Mock(query=query)), \
+                 patch('dotenv.load_dotenv', return_value=False), \
+                 patch.dict('os.environ', {'GEMINI_API_KEY': 'fixture'}, clear=True), \
+                 patch('sys.argv', arguments), patch('scripts.review_papers.datetime') as clock, \
+                 patch('scripts.review_papers.time.sleep', side_effect=advance_clock), \
+                 patch('requests.post') as post, redirect_stdout(io.StringIO()):
+                clock.now.return_value = datetime(2026, 12, 9, 18, tzinfo=BJT)
+                post.side_effect = [success('one'), failure]
+                self.assertEqual(main(), 2)
+                self.assertEqual(post.call_count, 2)
+                first_report = json.loads(output.read_text(encoding='utf-8'))
+                self.assertEqual(first_report['reviewedRows'], 1)
+                self.assertTrue(first_report['apiFailure'])
+                post.reset_mock()
+                self.assertEqual(main(), 2)
+                post.assert_not_called()  # No paid retry during the cooldown.
+                db.execute("UPDATE paper_review_batches SET updated_at=datetime('now','-2 hours') WHERE status='started'")
+                db.commit()
+                post.side_effect = [success('two')]
+                self.assertEqual(main(), 0)
+                self.assertEqual(post.call_count, 1)
+                sent = json.loads(post.call_args.kwargs['json']['contents'][0]['parts'][0]['text'])
+                self.assertEqual([row['id'] for row in sent['papers']], ['two'])
+                report = json.loads(output.read_text(encoding='utf-8'))
+                self.assertTrue(report['coverageComplete'])
+                self.assertEqual(report['reviewedRows'], 2)
+                self.assertEqual(report['overloadedBatchesRequeued'], 1)
+                self.assertEqual(ReviewStore(query).calls_today('2026-12-09'), 3)
 
 
 if __name__ == '__main__':
