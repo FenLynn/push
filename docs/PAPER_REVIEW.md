@@ -42,6 +42,8 @@ HTTP失败会在原started请求行中保存小型 `failureReceipt`（HTTP状态
 
 2026-12-09继续排查：[诊断运行48329753257](https://github.com/FenLynn/push/actions/runs/48329753257)仅尝试尚未发送的5篇，Google明确返回 `UNAVAILABLE`：`This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.`。共5次实际请求，1批40篇成功、4次503失败，剩余65篇。此证据证明该次错误是供应商模型过载；不能把服务过载报告成全库验收成功。另按Google当前接口文档移除该模型已忽略的temperature参数。
 
+随后根据原Actions日志显式恢复两批历史503，原5次计数不变；[恢复运行48331515746](https://github.com/FenLynn/push/actions/runs/48331515746)对第一批等待约124秒后返回请求/响应不确定，立即停止，未发第二批。累计真实请求6次：1次成功、4次503、1次结果不确定。仍40/105篇已审，45篇冻结（40篇未知响应、5篇明确过载冷却中）、20篇尚可补审。未知响应不适用自动503恢复，不能凭推测认定未计费或未执行。最后131项相关离线检查通过，包含CLI完整模拟：成功批次不重发、503不在当次运行重试、冷却期0请求、之后仅补失败批次、所有旧新尝试均留账。当前服务问题尚未解决，定时门禁继续关闭，不宣称全库通过或定时已上线。
+
 ## 验证和启用
 
 ```powershell
