@@ -6,6 +6,8 @@ on:
     paths:
       - 'sources/paper/**'
       - 'core/paper_delivery.py'
+      - 'core/paper_review.py'
+      - 'scripts/review_papers.py'
       - 'core/notification_delivery.py'
       - 'core/runtime_env.py'
       - 'core/task_scheduler.py'
@@ -27,6 +29,8 @@ on:
     paths:
       - 'sources/paper/**'
       - 'core/paper_delivery.py'
+      - 'core/paper_review.py'
+      - 'scripts/review_papers.py'
       - 'core/notification_delivery.py'
       - 'core/runtime_env.py'
       - 'core/task_scheduler.py'
@@ -52,4 +56,4 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt pytest
       - name: Offline delivery and source regressions (no production secrets)
-        run: python -m pytest tests/test_notification_delivery.py tests/test_market_alerts.py tests/test_watchdog.py tests/test_game_live.py tests/test_game_health.py tests/test_claim_scheduled_job.py tests/test_paper_delivery.py tests/test_paper_dedup.py tests/test_paper_feed_sources.py tests/test_paper_feed_integration.py tests/test_main_delivery_status.py -q
+        run: python -m pytest tests/test_notification_delivery.py tests/test_market_alerts.py tests/test_watchdog.py tests/test_game_live.py tests/test_game_health.py tests/test_claim_scheduled_job.py tests/test_paper_delivery.py tests/test_paper_dedup.py tests/test_paper_feed_sources.py tests/test_paper_feed_integration.py tests/test_main_delivery_status.py tests/test_paper_review.py -q
