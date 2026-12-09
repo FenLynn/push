@@ -15,6 +15,28 @@ from core.paper_review import (BJT, POLICY, ReviewStore, prepare, batches, valid
                               MINUTE_REQUEST_HARD_LIMIT, REQUEST_SPACING_SECONDS, ROLLING_QUOTA_HOURS)
 
 
+class GeminiHTTPError(RuntimeError):
+    def __init__(self, response, api_key):
+        # Keep diagnostics small and scrub credentials even if a provider echoes them.
+        # Never print raw response bodies, headers, prompts or model inputs.
+        self.receipt = {'httpStatus': response.status_code}
+        try:
+            error = response.json().get('error', {})
+            if isinstance(error, dict):
+                status = error.get('status')
+                if isinstance(status, str) and re.fullmatch(r'[A-Z_]{1,50}', status):
+                    self.receipt['providerStatus'] = status
+                message = error.get('message')
+                if isinstance(message, str):
+                    message = message.replace(api_key, '[REDACTED]')
+                    message = re.sub(r'AIza[A-Za-z0-9_-]+', '[REDACTED]', message)
+                    message = re.sub(r'https?://\S+', '[URL]', message)
+                    self.receipt['providerMessage'] = ' '.join(message.split())[:300]
+        except (ValueError, AttributeError, TypeError):
+            pass
+        super().__init__('Gemini review HTTP ' + str(response.status_code) + '; no automatic retry')
+
+
 def review_settings():
     """Review-specific Gemini settings; don't turn on or modify Paper summaries."""
     model = os.getenv('PAPER_REVIEW_MODEL') or os.getenv('GEMINI_MODEL') or 'gemini-3.8-flash'
@@ -51,7 +73,7 @@ def gemini_call(items, settings):
             'x-goog-api-key': settings['api_key'], 'Content-Type': 'application/json'}, timeout=(10, 120),
             allow_redirects=False)
         if response.status_code != 200:
-            raise RuntimeError('Gemini review HTTP ' + str(response.status_code) + '; no automatic retry')
+            raise GeminiHTTPError(response, settings['api_key'])
         result = response.json()
         candidate = result['candidates'][0]
         if candidate.get('finishReason') != 'STOP':
@@ -141,6 +163,10 @@ def main():
                     store.finish(batch_id, reviewed)
                     results.extend(reviewed)
                     calls[-1].update({'status': 'completed', **receipt})
+                except GeminiHTTPError as error:
+                    store.record_failure(batch_id, error.receipt)
+                    calls[-1]['failureReceipt'] = error.receipt
+                    raise
                 finally:
                     # A process crash leaves the lock held. Never auto-expire it.
                     store.release_gate(owner)

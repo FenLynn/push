@@ -89,6 +89,38 @@ class ReviewTests(unittest.TestCase):
                 review_settings()
             post.assert_not_called()
 
+    def test_http_failure_receipt_is_scrubbed_and_persisted_without_refund(self):
+        from scripts.review_papers import model_call, GeminiHTTPError
+        key = 'AIzaFixtureSecret123'
+        response = Mock(status_code=503)
+        response.json.return_value = {'error': {'status': 'UNAVAILABLE',
+            'message': 'Overloaded ' + key + ' https://example.test/?key=' + key}}
+        with patch('requests.post', return_value=response) as post:
+            with self.assertRaises(GeminiHTTPError) as caught:
+                model_call([self.item()], {'provider': 'gemini', 'model': 'gemini-3.8-flash', 'api_key': key})
+            self.assertEqual(post.call_count, 1)
+        receipt = caught.exception.receipt
+        self.assertEqual(receipt['providerStatus'], 'UNAVAILABLE')
+        self.assertNotIn(key, json.dumps(receipt))
+        self.assertNotIn('example.test', json.dumps(receipt))
+        db = sqlite3.connect(':memory:')
+        db.row_factory = sqlite3.Row
+        def query(sql, params):
+            cursor = db.execute(sql, params)
+            rows = [dict(r) for r in cursor.fetchall()]
+            db.commit()
+            return {'success': True, 'data': [{'results': rows}]}
+        store = ReviewStore(query)
+        store.ensure()
+        item = self.item()
+        batch = store.claim([item], '2026-12-09', 18)
+        store.record_failure(batch, receipt)
+        self.assertEqual(store.calls_today('2026-12-09'), 1)
+        self.assertIn(item['fingerprint'], store.blocked_fingerprints())
+        row = store.rows('SELECT * FROM paper_review_batches WHERE batch_id=?', [batch])[0]
+        self.assertEqual(row['status'], 'started')
+        self.assertEqual(json.loads(row['output_json'])['failureReceipt'], receipt)
+
     def test_hard_daily_cap_cannot_be_raised_and_counts_uncertain(self):
         from core.paper_review import DAILY_REQUEST_HARD_LIMIT
         self.assertEqual(DAILY_REQUEST_HARD_LIMIT, 18)

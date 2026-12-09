@@ -192,6 +192,14 @@ class ReviewStore:
             raise RuntimeError('Original started reservation not found; no retry authorized')
         return released_id
 
+    def record_failure(self, batch_id, receipt):
+        """Save a scrubbed provider failure while holding its paid reservation."""
+        updated = self.rows('''UPDATE paper_review_batches SET output_json=?
+            WHERE batch_id=? AND status='started' RETURNING batch_id''',
+            [json.dumps({'failureReceipt': receipt}, ensure_ascii=False), batch_id])
+        if not updated:
+            raise RuntimeError('Failure receipt could not be checkpointed; stop all requests')
+
     def claim(self, items, day, budget):
         if isinstance(budget, bool) or not isinstance(budget, int) or budget < 1:
             raise ValueError('Invalid request budget')
