@@ -70,7 +70,7 @@ def gemini_call(items, settings):
     try:
         # Redirects could make more HTTP requests than the reserved one.
         response = requests.post(url, json=payload, headers={
-            'x-goog-api-key': settings['api_key'], 'Content-Type': 'application/json'}, timeout=(10, 120),
+            'x-goog-api-key': settings['api_key'], 'Content-Type': 'application/json'}, timeout=(10, 240),
             allow_redirects=False)
         if response.status_code != 200:
             raise GeminiHTTPError(response, settings['api_key'])
