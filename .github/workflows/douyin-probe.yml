@@ -1,0 +1,27 @@
+name: "One-shot: anonymous Douyin feasibility"
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: douyin-anonymous-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 4
+    defaults:
+      run:
+        working-directory: douyin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npx playwright install chromium
+      - name: Inspect one public guest profile
+        run: npm run probe

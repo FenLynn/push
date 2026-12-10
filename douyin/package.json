@@ -1,0 +1,8 @@
+{
+  "name": "push-douyin-anonymous-probe",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node --test test/*.test.mjs", "probe": "node scripts/probe.mjs"},
+  "devDependencies": {"playwright": "1.59.1"}
+}
