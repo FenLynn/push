@@ -6,6 +6,12 @@
 
 [实际运行记录](https://github.com/FenLynn/push/actions/runs/48473280137)
 
+同日增加了标准免费 Ubuntu 24.04 的一次独立对照（[运行记录](https://github.com/FenLynn/push/actions/runs/48477705304)）：主页 HTTP 200、作品接口 HTTP 403、有效作品 0 条；公共 RSSHub 同一博主路由也返回 HTTP 403。本机安装的 Chrome 158 使用同一脚本、全新匿名上下文，主页 200，但作品响应为空，仍未取得有效列表。这些结果不能单独归因于云端 IP；尚未完成仅改变出口的对照，也未证明游客能读取最新完整列表。
+
+手动诊断可选择 macOS 或 Linux；正式采集仍保留原 macOS 环境与 08:23 / 20:23 时刻。没有新增定时规则，不将公共 RSS 或页面链接自动提升为已核验投稿，不写 KV、不发通知。
+
+替代方案审查：[RSSHub 当前路由](https://github.com/DIYgod/RSSHub/blob/master/lib/routes/douyin/user.ts) 仍依赖浏览器取得作品接口；[DTK 文档](https://github.com/Evil0ctal/Douyin_TikTok_Download_API/blob/main/documents/en/14-troubleshooting.md#an-authors-newest-posts-are-missing-or-the-next-page-will-not-load) 明确提示游客可能缺少最新作品、无法翻页，其演示站也声明不供长期接入；[所谓免费作品 API](https://apizero.cn/aidocs/douyin-works) 仍要求调用者提供含 sessionid 的 Cookie。当前没有验证通过、同时满足零费用与不导入登录态的最新博主订阅线路，继续保留现有手动收藏和旧数据。
+
 工作流执行成功只表示诊断完整运行，不代表平台采集通过；判定以结果中的 `passed` 为准。网站仍可能对匿名访客限制最新作品，单次有数据也不证明列表最新或完整。
 
 - 仅 `workflow_dispatch`，没有定时规则，不改变现有 08:23 / 20:23 采集。
