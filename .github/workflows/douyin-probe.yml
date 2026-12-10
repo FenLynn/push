@@ -1,6 +1,12 @@
 name: "One-shot: anonymous Douyin feasibility"
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Public standard runner for a single anonymous comparison
+        type: choice
+        default: macos-15
+        options: [macos-15, ubuntu-24.04]
 permissions:
   contents: read
 concurrency:
@@ -8,8 +14,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   probe:
-    if: github.event.repository.private == false
-    runs-on: macos-15
+    if: github.event.repository.private == false && contains(fromJSON('["macos-15","ubuntu-24.04"]'), inputs.runner || 'macos-15')
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 4
     defaults:
       run:
@@ -23,6 +29,8 @@ jobs:
           node-version: '22'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
-      - run: npx playwright install chromium
+      - run: npx playwright install --with-deps chromium
+      - name: Inspect the public RSSHub route once
+        run: node scripts/probe-rsshub.mjs
       - name: Inspect one public guest profile
         run: npm run probe
