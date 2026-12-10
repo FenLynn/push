@@ -23,8 +23,9 @@ export function normalizePosts(data,uid,now=Date.now()){
 export function qualifyProbe(result){
  return result?.runtime==='github-actions'&&result.accountCookieImported===false&&result.passed===true&&result.ownerVerification?.uid===result.uid&&Array.isArray(result.items)&&result.items.length>0&&result.items.every(v=>v.ownerUid===result.uid)
 }
-export async function runProbe({uid=DEFAULT_UID,launch,now=Date.now()}={}){
- const url=profileUrl(uid),result={checkedAt:new Date(now).toISOString(),runtime:process.env.GITHUB_ACTIONS==='true'?'github-actions':'local',uid,accountCookieImported:false,passed:false,latestCompletenessVerified:false,notifications:false,diagnostics:[],items:[]}
+export async function runProbe({uid=DEFAULT_UID,launch,now=Date.now(),entry='desktop',lightResources=true}={}){
+ profileUrl(uid);if(!['desktop','share'].includes(entry))throw Error('Unknown public page')
+ const url=entry==='share'?'https://www.iesdouyin.com/share/user/'+uid:profileUrl(uid),result={checkedAt:new Date(now).toISOString(),runtime:process.env.GITHUB_ACTIONS==='true'?'github-actions':'local',uid,entry,accountCookieImported:false,passed:false,latestCompletenessVerified:false,notifications:false,diagnostics:[],items:[]}
  const chromium=launch?null:(await import('playwright')).chromium
  let browser,context
  try{
@@ -32,7 +33,7 @@ export async function runProbe({uid=DEFAULT_UID,launch,now=Date.now()}={}){
   // New disposable context: no user profile, account Cookie, saved storage or stealth code.
   context=await browser.newContext({viewport:{width:1280,height:900},locale:'zh-CN',timezoneId:'Asia/Shanghai'})
   const page=await context.newPage(),pending=new Set();let source
-  await page.route('**/*',route=>['media','image','font'].includes(route.request().resourceType())?route.abort():route.continue())
+  await page.route('**/*',route=>(lightResources?['media','image','font']:['media']).includes(route.request().resourceType())?route.abort():route.continue())
   page.on('response',response=>{
    let target;try{target=new URL(response.url())}catch{return}
    if(target.origin!=='https://www.douyin.com'||!target.pathname.includes('/aweme/v1/web/aweme/post/'))return

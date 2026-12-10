@@ -7,6 +7,10 @@ on:
         type: choice
         default: macos-15
         options: [macos-15, ubuntu-24.04]
+      alternatives_only:
+        description: One fixed-route and headed-Chrome comparison (Linux only)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -16,7 +20,7 @@ jobs:
   probe:
     if: github.event.repository.private == false && contains(fromJSON('["macos-15","ubuntu-24.04"]'), inputs.runner || 'macos-15')
     runs-on: ${{ inputs.runner || 'macos-15' }}
-    timeout-minutes: 4
+    timeout-minutes: 6
     defaults:
       run:
         working-directory: douyin
@@ -31,6 +35,14 @@ jobs:
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - name: Inspect the public RSSHub route once
+        if: inputs.alternatives_only != true
         run: node scripts/probe-rsshub.mjs
       - name: Inspect one public guest profile
+        if: inputs.alternatives_only != true
         run: npm run probe
+      - name: Inspect fixed alternative public routes once
+        if: inputs.alternatives_only == true
+        run: node scripts/probe-alternatives.mjs
+      - name: Inspect public profiles in normal headed Chrome
+        if: inputs.alternatives_only == true && inputs.runner == 'ubuntu-24.04'
+        run: xvfb-run -a node scripts/probe-headed.mjs
