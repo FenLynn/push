@@ -11,6 +11,10 @@ on:
         description: One fixed-route and headed-Chrome comparison (Linux only)
         type: boolean
         default: false
+      select_only:
+        description: Verify official Select public author list and two video identities
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -34,15 +38,19 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
       - run: npx playwright install --with-deps chromium
+        if: inputs.select_only != true
       - name: Inspect the public RSSHub route once
-        if: inputs.alternatives_only != true
+        if: inputs.alternatives_only != true && inputs.select_only != true
         run: node scripts/probe-rsshub.mjs
       - name: Inspect one public guest profile
-        if: inputs.alternatives_only != true
+        if: inputs.alternatives_only != true && inputs.select_only != true
         run: npm run probe
       - name: Inspect fixed alternative public routes once
-        if: inputs.alternatives_only == true
+        if: inputs.alternatives_only == true && inputs.select_only != true
         run: node scripts/probe-alternatives.mjs
       - name: Inspect public profiles in normal headed Chrome
-        if: inputs.alternatives_only == true && inputs.runner == 'ubuntu-24.04'
+        if: inputs.alternatives_only == true && inputs.select_only != true && inputs.runner == 'ubuntu-24.04'
         run: xvfb-run -a node scripts/probe-headed.mjs
+      - name: Verify official public Select author videos
+        if: inputs.select_only == true
+        run: node scripts/probe-select.mjs
