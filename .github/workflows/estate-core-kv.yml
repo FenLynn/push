@@ -5,10 +5,14 @@ on:
     branches: [main]
     paths:
       - core/estate_core_sources.py
+      - core/estate_price_history.py
       - core/chengdu_public.py
       - core/macro_core_kv.py
       - scripts/collect_estate_core.py
+      - scripts/verify_estate_prices.py
       - tests/test_estate_core_kv.py
+      - tests/test_estate_price_history.py
+      - tests/test_estate_price_acceptance.py
       - tests/test_chengdu_public.py
       - tests/test_chengdu_relay.py
       - tests/test_chengdu_relay_acceptance.py
@@ -26,7 +30,7 @@ on:
       source:
         description: Source to collect
         type: choice
-        options: [all, chengdu]
+        options: [all, chengdu, prices]
         default: all
       history:
         description: Recheck full available official history
@@ -68,6 +72,8 @@ jobs:
       - run: pip install requests==2.32.5 beautifulsoup4==4.14.3 python-dotenv==1.1.1 pypdf==6.3.0 pandas==2.2.3 openpyxl==3.1.5 PyYAML==6.0.3
       - run: |
           python -m unittest discover -s tests -p '*core_kv.py'
+          python -m unittest discover -s tests -p 'test_estate_price_history.py'
+          python -m unittest discover -s tests -p 'test_estate_price_acceptance.py'
           python -m unittest discover -s tests -p 'test_chengdu*.py'
       - name: Skip an already verified evening slot (same serialized KV writer)
         id: nightly
@@ -88,7 +94,9 @@ jobs:
           VERIFY_KV: ${{ (inputs.nightly_slot || inputs.verify_relay) && 'true' || 'false' }}
           SKIP_CHENGDU: ${{ inputs.skip_chengdu && '--skip-chengdu' || '' }}
         run: |
-          if [ "$VERIFY_KV" = "true" ]; then
+          if [ "$SOURCE" = "prices" ]; then
+            python scripts/collect_estate_core.py --source prices $HISTORY --output "$RUNNER_TEMP/estate-price-acceptance.json"
+          elif [ "$VERIFY_KV" = "true" ]; then
             python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY $SKIP_CHENGDU --output "$RUNNER_TEMP/chengdu-acceptance.json"
           else
             python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY $SKIP_CHENGDU
@@ -96,6 +104,9 @@ jobs:
       - name: Verify official source and dates in published KV
         if: steps.nightly.outputs.needed == 'true' && (inputs.nightly_slot || inputs.verify_relay)
         run: python scripts/verify_chengdu_relay.py --check-kv --expected-audit "$RUNNER_TEMP/chengdu-acceptance.json"
+      - name: Verify every published price observation and its actual history range
+        if: steps.nightly.outputs.needed == 'true' && inputs.source == 'prices'
+        run: python scripts/verify_estate_prices.py --expected-audit "$RUNNER_TEMP/estate-price-acceptance.json"
       - name: Record evening completion only after exact KV readback
         if: steps.nightly.outputs.needed == 'true' && inputs.nightly_slot
         run: python scripts/chengdu_nightly_slot.py --complete "$RUNNER_TEMP/chengdu-acceptance.json"

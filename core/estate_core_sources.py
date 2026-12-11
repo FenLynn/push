@@ -58,9 +58,15 @@ def report_date(title):
 def release_doc(html, url):
     soup = BeautifulSoup(html, 'html.parser')
     title = soup.title.get_text(' ', strip=True) if soup.title else ''
-    body = soup.select_one('#zoom, .TRS_Editor, .trs_editor_view, .TRS_UEDITOR')
+    body = next((node for selector in ('#zoom', '.TRS_Editor', '.trs_editor_view', '.TRS_UEDITOR', '.TRS_PreAppend', '.detail-text-content .txt-content')
+                 if (node := soup.select_one(selector))), None)
     if not body:
         raise ValueError('Official article body missing')
+    if not re.search(r'20\d{2}年', title):
+        heading = next((h.get_text(' ', strip=True) for h in soup.select('h1, h2')
+                        if re.search(r'20\d{2}年', h.get_text())), None)
+        if heading:
+            title = heading
     full = soup.get_text(' ', strip=True)
     match = re.search(r'(20\d{2})[-/](\d{2})[-/](\d{2})', full)
     published = '-'.join(match.groups()) if match else None
@@ -106,38 +112,9 @@ def parse_activity(html, url):
 
 
 def parse_prices(html, url):
+    from core.estate_price_history import price_releases
     doc, body = release_doc(html, url)
-    date, tables = report_date(doc['title']), body.select('table')
-    if len(tables) < 2:
-        raise ValueError('70-city tables missing')
-    result, cities = [], {}
-    for table, kind in zip(tables[:2], ('new_house', 'second_house')):
-        city_rows = {}
-        for tr in table.select('tr'):
-            cells = [re.sub(r'\s+', '', td.get_text('', strip=True)) for td in tr.find_all(['td', 'th'], recursive=False)]
-            if len(cells) not in (3, 4, 5, 6, 8, 10):
-                continue
-            stride = 3 if len(cells) in (3, 6) else 5 if len(cells) in (5, 10) else 4
-            for start in range(0, len(cells), stride):
-                city, mom, yoy = cells[start:start + 3]
-                if not re.fullmatch(r'[\u4e00-\u9fff]{2,5}', city) or city == '城市':
-                    continue
-                if city in city_rows:
-                    raise ValueError('Duplicate city')
-                city_rows[city] = (numeric(mom), numeric(yoy))
-        if len(city_rows) != 70:
-            raise ValueError(f'Incomplete 70-city sample: {len(city_rows)}')
-        result += [row(kind + '_yoy', ('新房' if kind == 'new_house' else '二手房') + '同比中位数',
-                       statistics.median(v[1] for v in city_rows.values()) - 100, date, '%', quality='derived'),
-                   row(kind + '_rise_share', ('新房' if kind == 'new_house' else '二手房') + '环比上涨城市占比',
-                       sum(v[0] > 100 for v in city_rows.values()) / 70 * 100, date, '%', quality='derived')]
-        for city, slug in [('成都', 'chengdu'), ('西安', 'xian')]:
-            prefix = 'new_home' if kind == 'new_house' else 'second_hand'
-            for i, term in enumerate(('mom', 'yoy')):
-                cities.setdefault(slug, []).append(row(prefix + '_' + term, city + prefix + term + '指数', city_rows[city][i], date, '指数'))
-    yield {**doc, 'group': 'realestate', 'source': '国家统计局70城价格表（完整70城等权统计）', 'records': result}
-    for slug, records in cities.items():
-        yield {**doc, 'group': f'estate_{slug}_price', 'source': '国家统计局70城价格表', 'records': records}
+    yield from price_releases(doc, body, report_date(doc['title']), numeric)
 
 
 def parse_land(html, url):
@@ -218,7 +195,24 @@ class EstateClient(OfficialMacroClient):
 
     def collect(self, source, history=False):
         since = dt.date.today().year - 3
-        if source == 'nbs':
+        if source == 'prices':
+            from core.estate_price_history import discover_price_articles
+            articles = (discover_price_articles(self.session) if history else
+                [(None, title, url) for title, url in self.links(NBS, r'^20\d{2}年.*70个大中城市.*住宅销售价格变动情况', 5, since)])
+            errors = []
+            for month, title, url in articles:
+                try:
+                    releases = list(parse_prices(self.get(url), url))
+                    if month and (not any(r['date'][:7] == month for d in releases for r in d['records']) or
+                                  any(r['date'][:7] > month for d in releases for r in d['records'])):
+                        raise ValueError('NBS search/article statistical month mismatch')
+                    yield from releases
+                except (ValueError, RuntimeError) as exc:
+                    errors.append(f'{month or title}: {exc} ({url})')
+            if errors:
+                self.history_errors['prices'] = errors
+                raise ValueError(f'{len(errors)} price months retained/missing; first: {errors[0]}')
+        elif source == 'nbs':
             for title, url in self.links(NBS, r'^20\d{2}年.*(?:全国房地产|70个大中城市商品住宅销售价格变动情况)', 67 if history else 5, since):
                 parser = parse_prices if '70个大中城市' in title else parse_activity
                 try:

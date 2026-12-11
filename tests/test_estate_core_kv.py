@@ -40,9 +40,10 @@ import scripts.collect_estate_core, core.chengdu_public
         self.assertEqual(report_date('2026年第三季度中国货币政策执行报告'), '2026-09-30')
 
     def test_full_70_cities_required_and_january_six_column_table(self):
-        cities = ['成都', '西安'] + ['城' + chr(0x4e10 + n) for n in range(68)]
+        from core.estate_price_history import CITY_NAMES
+        cities = ['成都', '西安'] + sorted(CITY_NAMES - {'成都', '西安', '襄樊'})
         rows = ''.join('<tr>' + ''.join(f'<td>{v}</td>' for c in cities[i:i+2] for v in [c, '100.1', '95.2']) + '</tr>' for i in range(0,70,2))
-        doc = html('2026年1月份70个大中城市商品住宅销售价格变动情况', f'<table>{rows}</table><table>{rows}</table>')
+        doc = html('2026年1月份70个大中城市商品住宅销售价格变动情况', f'<p>新建商品住宅销售价格指数</p><table>{rows}</table><p>二手住宅销售价格指数</p><table>{rows}</table>')
         releases = list(parse_prices(doc, 'https://www.stats.gov.cn/test'))
         self.assertEqual(len(releases), 3)
         self.assertAlmostEqual(releases[0]['records'][0]['value'], -4.8)

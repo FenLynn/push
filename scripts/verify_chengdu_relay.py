@@ -8,7 +8,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import requests
-from core.chengdu_public import CST, PUBLIC_PAGE, chengdu_relay_config, fetch_chengdu, parse_chengdu
+from core.chengdu_public import CST, PUBLIC_PAGE, chengdu_relay_config, fetch_chengdu, parse_chengdu, parse_chengdu_regions
 
 
 def verify_relay(session):
@@ -56,7 +56,22 @@ def published_observations(bundle):
                 or point.get('date') != date or row.get('unit') != unit or row.get('frequency') != 'daily'):
             raise ValueError('Published audit scope/date/provenance mismatch: ' + metric)
         fields[field] = point.get('value')
-    return parse_chengdu([fields], expected_date=date)
+    records, date = parse_chengdu([fields], expected_date=date)
+    if (source.get('channels') or {}).get('regions', {}).get('status') == 'ok':
+        region_rows = [fields]
+        for name, prefix in [('中心城区', 'central_'), ('郊区新城', 'suburban_')]:
+            item = {'region_type': name, 'dated': date}
+            for field, metric, unit in [('spf_countnum', 'newhome_count', '套'), ('clf_countnum', 'secondhand_count', '套'),
+                                       ('spf_area', 'newhome_area', '平方米'), ('clf_area', 'secondhand_area', '平方米')]:
+                meta = series.get('estate.kvcore.estate_chengdu_transactions.' + prefix + metric) or {}
+                point = meta.get('points', {}).get(date) or {}
+                if (meta.get('unit') != unit or meta.get('frequency') != 'daily' or point.get('quality') != 'official'
+                        or point.get('sourceUrl') != PUBLIC_PAGE or point.get('date') != date):
+                    raise ValueError('Published regional scope/date/provenance mismatch: ' + prefix + metric)
+                item[field] = point.get('value')
+            region_rows.append(item)
+        records.extend(parse_chengdu_regions(region_rows))
+    return records, date
 
 
 def verify_kv(kv, records, date):

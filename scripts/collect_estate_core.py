@@ -10,13 +10,14 @@ from core.macro_core_kv import MemoryKV
 from core.estate_core_sources import EstateKVArchive, EstateClient, parse_prices, parse_activity
 
 STATUS_GROUPS = {'nbs': ['realestate', 'estate_chengdu_price', 'estate_xian_price', 'estate_sales', 'estate_supply', 'estate_funding'],
+                 'prices': ['realestate', 'estate_chengdu_price', 'estate_xian_price'],
                  'land': ['estate_land'], 'credit': ['estate_credit'], 'chengdu': ['estate_chengdu_transactions']}
 
 
 def collection_exit_code(report, manifest):
     """A preserved snapshot is an explicit degraded result, not an ingestion outage."""
     available = {row['group'] for row in manifest['series'] if row.get('latest')}
-    return int(any(info['error'] and (source == 'chengdu' or any(group not in available for group in STATUS_GROUPS[source]))
+    return int(any(info['error'] and (source in ('chengdu', 'prices') or any(group not in available for group in STATUS_GROUPS[source]))
                    for source, info in report['sources'].items()))
 
 
@@ -24,7 +25,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--history', action='store_true')
-    parser.add_argument('--source', choices=['all', 'nbs', 'land', 'credit', 'chengdu'], default='all')
+    parser.add_argument('--source', choices=['all', 'nbs', 'prices', 'land', 'credit', 'chengdu'], default='all')
     parser.add_argument('--skip-chengdu', action='store_true',
                         help='Shared national-source workflow: leave Chengdu to its two evening checks')
     parser.add_argument('--output', help='Local public-data audit bundle, no credentials')
@@ -73,6 +74,8 @@ def main():
         for group in status_groups[source]:
             archive.source_status(group, error)
         report['sources'][source] = {'releases': count, 'status': 'retained' if error else 'ok', 'error': error}
+        if isinstance(client.history_errors, dict) and client.history_errors.get(source):
+            report['sources'][source]['historyErrors'] = client.history_errors[source]
         if source == 'chengdu' and channels:
             archive.manifest['sources']['estate_chengdu_transactions']['channels'] = channels
             report['sources'][source]['channels'] = channels

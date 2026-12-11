@@ -108,21 +108,47 @@ def parse_chengdu(rows, expected_date=None):
         raise ValueError(f'Chengdu historical date mismatch: requested {expected_date}, returned {date}')
     if date > dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date().isoformat():
         raise ValueError('Chengdu observation is in the future')
+    return _residential_records(city, date), date
+
+
+def _residential_records(item, date, prefix='', label_prefix=''):
     result = []
     for field, metric, label, unit in [
         ('spf_countnum', 'newhome_count', '新房住宅成交套数', '套'),
         ('clf_countnum', 'secondhand_count', '二手住宅成交套数', '套'),
         ('spf_area', 'newhome_area', '新房住宅成交面积', '平方米'),
         ('clf_area', 'secondhand_area', '二手住宅成交面积', '平方米')]:
-        raw = city.get(field)
+        raw = item.get(field)
         if raw is None or isinstance(raw, bool) or str(raw).strip() == '':
             raise ValueError(f'Chengdu observation missing: {field}')
         value = float(raw)
         if not math.isfinite(value) or value < 0 or (unit == '套' and not value.is_integer()):
             raise ValueError(f'Chengdu observation invalid: {field}')
-        result.append({'metric': metric, 'label': label, 'value': value, 'date': date,
+        result.append({'metric': prefix + metric, 'label': label_prefix + label, 'value': value, 'date': date,
                        'unit': unit, 'frequency': 'daily', 'quality': 'official'})
-    return result, date
+    return result
+
+
+def parse_chengdu_regions(rows):
+    """Only the two explicit official statistical regions, not individual districts.
+
+    Require matching dates and additive counts/areas before archiving the split.
+    Missing regions never become zero or a computed remainder.
+    """
+    totals, date = parse_chengdu(rows)
+    records, by_metric = [], {}
+    for name, prefix in [('中心城区', 'central_'), ('郊区新城', 'suburban_')]:
+        candidates = [item for item in rows if item.get('region_type') == name]
+        if len(candidates) != 1 or str(candidates[0].get('dated') or '')[:10] != date:
+            raise ValueError('Chengdu explicit regions missing/duplicate or dates differ')
+        values = _residential_records(candidates[0], date, prefix, name + '·')
+        records.extend(values)
+        by_metric[prefix] = {r['metric'].removeprefix(prefix): r['value'] for r in values}
+    for total in totals:
+        actual = sum(part[total['metric']] for part in by_metric.values())
+        if abs(actual - total['value']) > (0 if total['unit'] == '套' else .021):
+            raise ValueError('Chengdu regional sum differs from the official citywide total')
+    return records
 
 
 def parse_public_backup(html, now=None):
@@ -220,11 +246,19 @@ def collect_chengdu(session, now=None):
     now = now or dt.datetime.now(CST)
     channels, releases = {}, []
     try:
-        records, date = parse_chengdu(_bounded(lambda: fetch_chengdu(session)))
+        raw_rows = _bounded(lambda: fetch_chengdu(session))
+        records, date = parse_chengdu(raw_rows)
+        try:
+            records.extend(parse_chengdu_regions(raw_rows))
+            channels['regions'] = {'status': 'ok', 'date': date, 'scope': '中心城区 / 郊区新城'}
+        except ValueError as exc:
+            # Preserve valid citywide observations when a regional breakdown
+            # is absent or inconsistent. Never infer a regional observation.
+            channels['regions'] = {'status': 'unavailable', 'error': str(exc)}
         if now.date() - dt.date.fromisoformat(date) > dt.timedelta(days=2):
             raise ValueError('Chengdu official observation is stale')
         for record in records:
-            record.update(sourceName='成都市住建公开日成交（全市住宅）',
+            record.update(sourceName='成都市住建公开日成交（住宅；按原统计区域）',
                           observationStatus='intraday' if date == now.date().isoformat() else 'daily')
         releases.append({'group': 'estate_chengdu_transactions', 'url': PUBLIC_PAGE,
             'title': f'成都市{date}全市住宅成交', 'text': str(records), 'schema': 'chengdu-citywide-residential-v1',
