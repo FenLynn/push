@@ -1,13 +1,14 @@
 """Auditable estate releases. No database, inferred zeros or synthetic history."""
 import datetime as dt
 import io
+import json
 import math
 import re
 import statistics
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
-from core.macro_core_kv import MacroKVArchive
+from core.macro_core_kv import MacroKVArchive, digest
 from core.macro_core_sources import OfficialMacroClient, document, month_end, row
 
 GROUPS = {'realestate', 'estate_chengdu_price', 'estate_xian_price', 'estate_sales',
@@ -19,6 +20,54 @@ PBC = 'https://www.pbc.gov.cn/goutongjiaoliu/113456/113469/index.html'
 
 class EstateKVArchive(MacroKVArchive):
     key, prefix, groups, domain = 'dashboard:estate-core:v1', 'estate:core:v1', GROUPS, 'estate'
+
+    def read(self, key):
+        cache = getattr(self, '_release_reads', None)
+        if cache is not None and key in cache:
+            return cache[key]
+        return super().read(key)
+
+    def ingest_price_batch(self, releases):
+        """Batch only immutable release existence checks, never validation/writes.
+
+        The ordinary ingest still verifies every observation and staged identity.
+        Missing bulk entries are an error, not permission to overwrite a key.
+        """
+        if not releases or len(releases) > 24 or any(r['group'] not in
+                {'realestate', 'estate_chengdu_price', 'estate_xian_price'} for r in releases):
+            raise ValueError('Price batch outside explicit bounds')
+        doc_ids, keys = [], []
+        for release in releases:
+            doc_id = digest({'url': release['url'], 'group': release['group']})[:24]
+            fingerprint = digest({k: release.get(k) for k in
+                ('group', 'url', 'publishedAt', 'publishedDate', 'text', 'records', 'schema')})
+            prior = self.manifest['documents'].get(doc_id)
+            version = (prior.get('versions', 1) if prior else 0) + 1
+            doc_ids.append(doc_id)
+            keys.append(f'{self.prefix}:release:{doc_id}:v{version}:{fingerprint}')
+        # Repeated revisions of one document must see preceding ingest changes.
+        if len(set(doc_ids)) != len(doc_ids) or not callable(getattr(self.kv, 'get_many', None)):
+            for release in releases:
+                self.ingest(release)
+            return
+        result = self.request('get_many', keys)
+        values = result.get('values')
+        if not result.get('success') or not isinstance(values, dict) or any(k not in values for k in keys):
+            raise RuntimeError('Incomplete price staging preflight; previous archive retained')
+        cache = {}
+        for key in keys:
+            raw = values[key]
+            if raw is not None and not isinstance(raw, str):
+                raise ValueError('Invalid staged price document')
+            cache[key] = json.loads(raw) if raw is not None else None
+            if cache[key] is not None and not isinstance(cache[key], dict):
+                raise ValueError('Invalid staged price document')
+        self._release_reads = cache
+        try:
+            for release in releases:
+                self.ingest(release)
+        finally:
+            self._release_reads = None
 
     def should_replace(self, old, record, release):
         if old and release['group'] == 'estate_chengdu_transactions':

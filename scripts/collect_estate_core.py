@@ -51,6 +51,7 @@ def main():
         history = args.history or not any(s['group'] in status_groups[source] for s in archive.original['series'])
         try:
             releases = client.collect(source, history)
+            price_batch = []
             if args.verified_index and source == 'nbs':
                 index = json.loads(Path(args.verified_index).read_text(encoding='utf-8'))['manifest']['documents']
                 present = {d['url'] for d in archive.original['documents'].values() if d['group'] in ('realestate', 'estate_sales')}
@@ -62,10 +63,18 @@ def main():
                         yield from (parse_prices if group == 'realestate' else parse_activity)(client.get(url), url)
                 releases = backfill()
             for release in releases:
-                archive.ingest(release)
+                if source == 'prices':
+                    price_batch.append(release)
+                    if len(price_batch) == 12:
+                        archive.ingest_price_batch(price_batch)
+                        price_batch = []
+                else:
+                    archive.ingest(release)
                 count += 1
                 if count % 12 == 0:
                     print(f'{source}: {count} releases verified', file=sys.stderr, flush=True)
+            if price_batch:
+                archive.ingest_price_batch(price_batch)
             if not count and not (args.verified_index and source == 'nbs'):
                 raise ValueError('No accepted official releases')
         except Exception as exc:
