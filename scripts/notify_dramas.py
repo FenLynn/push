@@ -85,9 +85,9 @@ class DramaStore:
     def write(self, key, value):
         if not self.kv.put(key, json.dumps(value, ensure_ascii=False)).get('success'):
             raise RuntimeError('KV write failed')
-        # A failed/uncertain persistence must never authorize notification.
-        if self.read(key) != value:
-            raise RuntimeError('KV write not confirmed')
+        # KV reads are eventually consistent and may return the previous value
+        # for up to a minute. The authenticated successful PUT is the durable
+        # receipt; external sends additionally use the existing atomic ledger.
 
     def shows(self):
         prefix, keys, cursor, cursors = PREFIX + 'show:', [], None, set()

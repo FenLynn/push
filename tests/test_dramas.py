@@ -196,3 +196,13 @@ def test_workflow_keeps_mac_collection_and_isolates_no_notification_baseline():
     assert workflow.count('inputs.drama_baseline_only != true') == 2  # neither Bili job runs during baseline verification
     assert 'python scripts/notify_dramas.py --baseline-only' in workflow
     assert 'AUDIT_ONLY: ${{ inputs.audit_only || inputs.drama_baseline_only }}' in workflow
+
+
+def test_acknowledged_kv_write_does_not_require_immediate_read_consistency(setup):
+    store, _ = setup
+    store.kv.get = lambda key: dict(success=True, value='{"previous":true}')
+    store.write('tv:drama:test', {'next': True})
+    assert store.kv.data['tv:drama:test'] == {'next': True}
+    store.kv.fail_key = 'tv:drama:test'
+    with pytest.raises(RuntimeError):
+        store.write('tv:drama:test', {'next': False})
