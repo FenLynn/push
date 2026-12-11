@@ -125,6 +125,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   mkdirSync('results', { recursive: true })
   writeFileSync('results/routes.json', JSON.stringify(result, null, 2) + '\n')
   console.log('PROBE_RESULT=' + JSON.stringify(result))
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Anonymous route comparison\n\nNo Cookie, access key or automatic retries. TLS verification enabled.\n\n\`\`\`json\n${JSON.stringify(result, null, 2)}\n\`\`\`\n`)
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Anonymous route comparison\n\nNo Cookie or access key. Bounded empty-response recovery; TLS verification enabled.\n\n\`\`\`json\n${JSON.stringify(result, null, 2)}\n\`\`\`\n`)
   if (!result.passed) process.exitCode = 1
 }

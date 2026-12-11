@@ -35,5 +35,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(JSON.stringify({ updated: false, error: error.message, cookieUsed: false }))
   }
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `updated=${updated}\n`)
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Public upload snapshot\n\n${updated ? 'Verified snapshot ready for publication.' : 'No verified update; previous snapshot retained.'}\n\nNo Cookie or automatic retries.\n`)
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Public upload snapshot\n\n${updated ? 'Verified snapshot ready for publication.' : 'No verified update; previous snapshot retained.'}\n\nNo Cookie. Bounded recovery only for successful empty gRPC responses.\n`)
 }
