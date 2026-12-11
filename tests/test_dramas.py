@@ -195,7 +195,7 @@ def test_workflow_keeps_mac_collection_and_isolates_no_notification_baseline():
     assert '\n  schedule:' not in workflow  # existing dispatcher owns the two daily slots
     assert workflow.count('inputs.drama_baseline_only != true') == 2  # neither Bili job runs during baseline verification
     assert 'python scripts/notify_dramas.py --baseline-only' in workflow
-    assert 'AUDIT_ONLY: ${{ inputs.audit_only || inputs.drama_baseline_only }}' in workflow
+    assert 'AUDIT_ONLY: ${{ inputs.audit_only || inputs.drama_baseline_only || inputs.collect_only }}' in workflow
 
 
 def test_acknowledged_kv_write_does_not_require_immediate_read_consistency(setup):

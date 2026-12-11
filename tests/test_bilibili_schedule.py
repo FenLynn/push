@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -48,3 +49,11 @@ def test_two_dispatches_cannot_collect_the_same_slot_but_same_run_can_recover():
 def test_future_timestamp_inside_current_minute_remains_rejected():
     with pytest.raises(ValueError):
         canonical_slot('2026-12-09T12:23:59Z', datetime(2026, 12, 9, 12, 23, 20, tzinfo=timezone.utc))
+
+
+def test_collect_only_keeps_mac_runner_and_cannot_run_notification_or_drama_jobs():
+    text=(Path(__file__).resolve().parents[1]/'.github/workflows/bilibili.yml').read_text(encoding='utf-8')
+    assert text.count('inputs.collect_only != true') == 2
+    assert 'inputs.audit_only || inputs.drama_baseline_only || inputs.collect_only' in text
+    assert 'runs-on: macos-15' in text and 'max-parallel: 2' in text
+    assert '\n  schedule:' not in text

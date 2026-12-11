@@ -31,6 +31,30 @@ export function normalizeWbi(data) {
   return items.sort((a, b) => b.published - a.published).slice(0, 12)
 }
 
+export function normalizeOwnerArchives(data,uid,now=Date.now()){
+  if(data?.code!==0||!Array.isArray(data.data?.archives)||!data.data.archives.length)throw Error('Official archives unavailable')
+  const seen=new Set(),items=[]
+  for(const value of data.data.archives){
+    if(String(value.upMid)!==uid||!/^BV[0-9A-Za-z]{10}$/.test(value.bvid)||typeof value.title!=='string'||!value.title.trim()||!Number.isSafeInteger(value.pubdate)||value.pubdate<1||value.pubdate*1000>now+300000)throw Error('Official archive identity invalid')
+    if(seen.has(value.bvid))continue;seen.add(value.bvid);items.push({id:value.bvid,name:value.title.trim().slice(0,200),ownerUid:uid,published:value.pubdate,exclusive:/充电专属/.test(value.title)})
+  }
+  return items.sort((a,b)=>b.published-a.published||a.id.localeCompare(b.id)).slice(0,12)
+}
+
+export async function collectOwnerCandidates(uid,diagnostics,{fetcher=fetch,grpcFetcher=fetchDynamics}={}){
+  const limits=uid===UID?{}:{maxPages:4,target:12}
+  try{return await grpcFetcher(uid,diagnostics,limits)}catch(error){
+    // Explicit platform denial is final. Only an empty successful public feed
+    // warrants one alternate public feed and one anonymous archive lookup.
+    if(!/Empty anonymous gRPC response|No target-owned video metadata/.test(error.message))throw error
+  }
+  try{const items=await grpcFetcher(uid,diagnostics,{...limits,personal:true});items.coverage={...items.coverage,fallback:'personal-videos'};return items}catch(error){
+    if(!/Empty anonymous gRPC response|No target-owned video metadata/.test(error.message))throw error
+  }
+  const data=await readJson(`https://api.bilibili.com/x/series/recArchivesByKeywords?mid=${uid}&keywords=&pn=1&ps=12`,'official-owner-archives',diagnostics,fetcher,uid)
+  const items=normalizeOwnerArchives(data,uid);items.coverage={pages:1,hasMore:!!data.data?.page&&Number(data.data.page.total)>items.length,fallback:'official-owner-archives'};return items
+}
+
 export async function runRoutes(fetcher = fetch, grpcFetcher = fetchDynamics, routeName = 'all', detailFetcher = fetchVideoDetails,uid=UID) {
   if(!/^[1-9]\d{0,19}$/.test(uid))throw Error('Invalid owner UID')
   if(uid!==UID&&routeName!=='grpc')throw Error('Additional owners use only the verified anonymous gRPC route')
@@ -43,7 +67,7 @@ export async function runRoutes(fetcher = fetch, grpcFetcher = fetchDynamics, ro
       const query = signWbi({ mid: UID, pn: '1', ps: '12', order: 'pubdate', platform: 'web' }, nav)
       return normalizeWbi(await readJson('https://api.bilibili.com/x/space/wbi/arc/search?' + query, 'wbi-archives', diagnostics, fetcher))
     }],
-    ['grpc-video-dynamics', diagnostics => grpcFetcher(uid, diagnostics,uid===UID?{}:{maxPages:4,target:12})]
+    ['grpc-video-dynamics', diagnostics => collectOwnerCandidates(uid,diagnostics,{fetcher,grpcFetcher})]
   ]
   if (!['all', 'grpc'].includes(routeName)) throw Error('Unsupported route selection')
   for (const [name, collect] of routes.filter(([name]) => routeName === 'all' || name === 'grpc-video-dynamics')) {
@@ -66,6 +90,7 @@ export async function runRoutes(fetcher = fetch, grpcFetcher = fetchDynamics, ro
           try {
           const detail = await detailFetcher(item.id, route.diagnostics)
           verifyOwner(detail, { id: item.id, published: detail.data?.pubdate },uid)
+          if(item.published!==undefined&&item.published!==detail.data.pubdate)throw Error('Archive and detail publication time mismatch')
           if (!Number.isSafeInteger(detail.data.pubdate) || detail.data.pubdate <= 0 || detail.data.pubdate * 1000 > Date.now() + 300000) throw Error('Invalid gRPC video publication time')
           item.published = detail.data.pubdate
           item.name = detail.data.title || item.name

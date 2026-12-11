@@ -1,5 +1,5 @@
 name: "Module: Bilibili uploads"
-run-name: ${{ inputs.drama_baseline_only && 'TV drama baseline (no notifications)' || inputs.schedule_slot && format('Bilibili collection {0}', inputs.schedule_slot) || 'Bilibili read-only audit' }}
+run-name: ${{ inputs.collect_only && 'Bilibili metadata verification (no notifications)' || inputs.drama_baseline_only && 'TV drama baseline (no notifications)' || inputs.schedule_slot && format('Bilibili collection {0}', inputs.schedule_slot) || 'Bilibili read-only audit' }}
 
 on:
   workflow_dispatch:
@@ -14,6 +14,10 @@ on:
         default: false
       drama_baseline_only:
         description: Collect TV drama baselines only; never collect Bilibili or send notifications
+        type: boolean
+        default: false
+      collect_only:
+        description: Verify subscribed public metadata on macOS without running any notification job
         type: boolean
         default: false
       schedule_slot:
@@ -48,7 +52,7 @@ jobs:
           REQUESTED_UIDS: ${{ inputs.uids }}
           ENV_TEXT: ${{ secrets.PUSH_ENV_FILE }}
           SCHEDULE_SLOT: ${{ inputs.schedule_slot }}
-          AUDIT_ONLY: ${{ inputs.audit_only || inputs.drama_baseline_only }}
+          AUDIT_ONLY: ${{ inputs.audit_only || inputs.drama_baseline_only || inputs.collect_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -101,7 +105,7 @@ jobs:
 
   dramas:
     needs: prepare
-    if: needs.prepare.outputs.claimed == 'true' && inputs.audit_only != true
+    if: needs.prepare.outputs.claimed == 'true' && inputs.audit_only != true && inputs.collect_only != true
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -133,7 +137,7 @@ jobs:
 
   notify:
     needs: [prepare, collect]
-    if: always() && !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.claimed == 'true' && inputs.drama_baseline_only != true
+    if: always() && !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.claimed == 'true' && inputs.drama_baseline_only != true && inputs.collect_only != true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

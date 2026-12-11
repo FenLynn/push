@@ -112,7 +112,7 @@ function anonymousHeaders() {
   }
 }
 
-async function requestGrpc(path, request, step, requestHeaders = anonymousHeaders()) {
+async function requestGrpcOnce(path, request, step, requestHeaders) {
   const envelope = Buffer.alloc(5)
   envelope.writeUInt32BE(request.length, 1)
   const payload = await new Promise((resolve, reject) => {
@@ -149,18 +149,33 @@ async function requestGrpc(path, request, step, requestHeaders = anonymousHeader
   return payload
 }
 
-export async function fetchDynamics(uid, diagnostics, { onPayload, maxPages = 8, target = 30 } = {}) {
+export async function requestGrpc(path,request,step,requestHeaders=anonymousHeaders(),{transport=requestGrpcOnce,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
+  // A zero-byte protobuf with status 0 is not an authoritative empty catalog.
+  // Recover this one case with the same anonymous metadata, never on 412,
+  // authentication failures, malformed envelopes or other protocol errors.
+  const attempts=[];step.attempts=attempts
+  for(let attempt=0;attempt<3;attempt++){
+    if(attempt)await sleep([2000,6000][attempt-1])
+    const record={};attempts.push(record)
+    let payload
+    try{payload=await transport(path,request,record,requestHeaders)}finally{Object.assign(step,record)}
+    record.bytes=payload.length
+    if(payload.length)return payload
+    record.emptyResponse=true;step.emptyResponse=true
+  }
+  throw Error('Empty anonymous gRPC response after bounded recovery')
+}
+
+export async function fetchDynamics(uid, diagnostics, { onPayload, maxPages = 8, target = 30,requester=requestGrpc,personal=false } = {}) {
+  if(!/^[1-9]\d{0,19}$/.test(uid))throw Error('Invalid owner UID')
   let cursor = ''
-  const emptyRetried = new Set()
   let hasMore = false, pages = 0
   const headers = anonymousHeaders(), collected = new Map()
   for (let page = 1; page <= Math.min(8, maxPages); page++) {
-    const step = { stage: 'grpc-dynamics', page, cookieUsed: false, accessKeyUsed: false, certificateValidation: true }
+    const step = { stage: personal?'grpc-personal-videos':'grpc-dynamics', page, cookieUsed: false, accessKeyUsed: false, certificateValidation: true }
     diagnostics.push(step)
-    const request = Buffer.concat([numberField(1, uid), numberField(5, page), ...(cursor ? [bytesField(2, cursor)] : [])])
-    const payload = await requestGrpc('/bilibili.app.dynamic.v2.Dynamic/DynSpace', request, step, headers)
-    if(!payload.length&&!emptyRetried.has(page)){emptyRetried.add(page);step.emptyResponse=true;await new Promise(resolve=>setTimeout(resolve,2000));page--;continue}
-    if(!payload.length){step.emptyResponse=true;break}
+    const request = Buffer.concat([numberField(1, uid),...(personal?[numberField(3,page),numberField(4,1),numberField(6,8),bytesField(8,'space')]:[numberField(4,8),numberField(5,page),bytesField(6,'space')]), ...(cursor ? [bytesField(2, cursor)] : [])])
+    const payload = await requester('/bilibili.app.dynamic.v2.Dynamic/'+(personal?'DynVideoPersonal':'DynSpace'), request, step, headers)
     pages = page
     step.responseShape = summarizeDynamics(payload, uid)
     onPayload?.(payload)

@@ -24,11 +24,11 @@ export function verifyOwner(data, item,uid=UID) {
   return { uid, name: data.data.owner.name, videoId: item.id, published: item.published }
 }
 
-export async function readJson(url, stage, diagnostics, fetcher = fetch) {
+export async function readJson(url, stage, diagnostics, fetcher = fetch,uid=UID) {
   const step = { stage, cookieUsed: false }
   diagnostics.push(step)
   const response = await fetcher(url, {
-    headers: { Accept: 'application/json', Referer: `https://space.bilibili.com/${UID}/` },
+    headers: { Accept: 'application/json', Referer: `https://space.bilibili.com/${uid}/` },
     redirect: 'error',
     signal: AbortSignal.timeout(12000)
   })
