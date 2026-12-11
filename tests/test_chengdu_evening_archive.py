@@ -24,18 +24,25 @@ def release(date='2024-10-02', count=170, area=20392.94, status='intraday'):
 
 
 class EveningArchiveTests(unittest.TestCase):
-    def test_schedule_has_exactly_two_after_work_checks_and_finance_skips_chengdu(self):
+    def test_existing_scheduler_owns_evening_checks_and_finance_skips_chengdu(self):
         root = Path(__file__).resolve().parents[1]
         workflow = yaml.safe_load((root / '.github/workflows/estate-core-kv.yml').read_text(encoding='utf-8'))
         events = workflow.get('on', workflow.get(True))
-        self.assertEqual(events['schedule'], [{'cron': '17 13 * * *'}, {'cron': '17 15 * * *'}])
+        self.assertNotIn('schedule', events)
+        self.assertIn('workflow_dispatch', events)
+        self.assertIn('nightly_slot', events['workflow_dispatch']['inputs'])
         self.assertFalse(workflow['concurrency']['cancel-in-progress'])
         self.assertIn('skip_chengdu', events['workflow_call']['inputs'])
         steps = workflow['jobs']['collect']['steps']
         readback = next(step for step in steps if '--expected-audit' in step.get('run', ''))
-        self.assertIn("github.event_name == 'schedule'", readback['if'])
+        self.assertIn('inputs.nightly_slot', readback['if'])
+        self.assertIn('inputs.verify_relay', readback['if'])
         writer = next(step for step in steps if 'collect_estate_core.py' in step.get('run', ''))
-        self.assertIn("github.event_name == 'schedule'", writer['env']['VERIFY_KV'])
+        self.assertIn('inputs.nightly_slot', writer['env']['VERIFY_KV'])
+        self.assertIn('inputs.verify_relay', writer['env']['VERIFY_KV'])
+        self.assertNotIn('CHENGDU_SCHEDULE', workflow['jobs']['collect']['env'])
+        receipt = next(step for step in steps if 'chengdu_nightly_slot.py --complete' in step.get('run', ''))
+        self.assertIn('inputs.nightly_slot', receipt['if'])
         finance = yaml.safe_load((root / '.github/workflows/finance.yml').read_text(encoding='utf-8'))
         self.assertTrue(finance['jobs']['estate-core-kv']['with']['skip_chengdu'])
 
