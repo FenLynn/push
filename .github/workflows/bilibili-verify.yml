@@ -19,5 +19,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install requests==2.32.5 pytest==8.4.2
+      - run: pip install -r requirements.txt pytest==8.4.2
       - run: python -m pytest tests/test_bilibili.py tests/test_bilibili_registry.py tests/test_bilibili_schedule.py tests/test_claim_scheduled_job.py tests/test_dramas.py tests/test_notification_delivery.py -q

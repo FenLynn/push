@@ -201,20 +201,24 @@ def message_for(show, events):
 def track(shows, store, loader, channel=None, *, baseline_only=False, ledger=None, clock=now_bjt, sleep=time.sleep):
     summary = dict(shows=len(shows), baselines=0, newObserved=0, delivered=0, failures=0, skipped=0)
     for show in shows:
+        stage = 'subscription'
         try:
             now = clock()
             if not store.current(show):
                 summary['skipped'] += 1
                 continue
+            stage = 'collection'
             observed = numbers(loader(show, now))
             if not observed:
                 raise ValueError('No validated episodes')
+            stage = 'baseline-read'
             state = store.state(show)
             if state is None:
                 # Persist the cutoff once, before any event records. Later imports
                 # below this number always remain historical, including gaps.
                 state = dict(schemaVersion=1, id=show['id'], trackingEpoch=show['trackingEpoch'], catalog=catalog(show),
                              floor=max(observed), seen=observed, pending={}, baselineAt=int(now.timestamp() * 1000))
+                stage = 'baseline-write'
                 store.save(show, state)
                 summary['baselines'] += 1
                 continue
@@ -224,10 +228,12 @@ def track(shows, store, loader, channel=None, *, baseline_only=False, ledger=Non
             added = [n for n in observed if n > state['floor'] and n not in seen]
             pending.update({str(n): day for n in added})
             state.update(seen=numbers(sorted(seen.union(observed))), pending=pending)
+            stage = 'candidate-write'
             store.save(show, state)
             summary['newObserved'] += len(added)
             if baseline_only or not pending:
                 continue
+            stage = 'delivery'
             ledger = ledger or EventLedger()
             channel_value = channel() if callable(channel) else channel
             if channel_value is None:
@@ -248,8 +254,13 @@ def track(shows, store, loader, channel=None, *, baseline_only=False, ledger=Non
                 # receipt also prevents resend if this KV acknowledgement fails.
                 store.save(show, state)
                 summary['delivered'] += len(page)
-        except (RuntimeError, ValueError, OSError, KeyError, TypeError):
+        except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
             summary['failures'] += 1
+            details = {'stage': stage, 'kind': type(error).__name__}
+            allowed = {'KV read failed', 'KV write failed', 'KV write not confirmed', 'All sources unavailable; existing catalog retained', 'Invalid collection'}
+            if str(error) in allowed:
+                details['reason'] = str(error)
+            summary.setdefault('errors', []).append(details)
     return summary
 
 
