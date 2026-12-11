@@ -169,13 +169,17 @@ export async function requestGrpc(path,request,step,requestHeaders=anonymousHead
 export async function fetchDynamics(uid, diagnostics, { onPayload, maxPages = 8, target = 30,requester=requestGrpc,personal=false } = {}) {
   if(!/^[1-9]\d{0,19}$/.test(uid))throw Error('Invalid owner UID')
   let cursor = ''
-  let hasMore = false, pages = 0
+  let hasMore = false, pages = 0, partial=false
   const headers = anonymousHeaders(), collected = new Map()
   for (let page = 1; page <= Math.min(8, maxPages); page++) {
     const step = { stage: personal?'grpc-personal-videos':'grpc-dynamics', page, cookieUsed: false, accessKeyUsed: false, certificateValidation: true }
     diagnostics.push(step)
     const request = Buffer.concat([numberField(1, uid),...(personal?[numberField(3,page),numberField(4,1),numberField(6,8),bytesField(8,'space')]:[numberField(4,8),numberField(5,page),bytesField(6,'space')]), ...(cursor ? [bytesField(2, cursor)] : [])])
-    const payload = await requester('/bilibili.app.dynamic.v2.Dynamic/'+(personal?'DynVideoPersonal':'DynSpace'), request, step, headers)
+    let payload
+    try{payload=await requester('/bilibili.app.dynamic.v2.Dynamic/'+(personal?'DynVideoPersonal':'DynSpace'), request, step, headers)}catch(error){
+      if(collected.size&&/Empty anonymous gRPC response/.test(error.message)){partial=true;hasMore=true;step.error='Later page empty; verified candidates retained';break}
+      throw error
+    }
     pages = page
     step.responseShape = summarizeDynamics(payload, uid)
     onPayload?.(payload)
@@ -189,7 +193,7 @@ export async function fetchDynamics(uid, diagnostics, { onPayload, maxPages = 8,
   }
   if (!collected.size) throw Error('No target-owned video metadata returned')
   const items = [...collected.values()].slice(0, 30)
-  items.coverage = { pages, hasMore }
+  items.coverage = { pages, hasMore,...(partial?{partial:true}:{}) }
   return items
 }
 

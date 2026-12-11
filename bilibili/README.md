@@ -43,3 +43,9 @@ python -m pytest tests/test_bilibili.py tests/test_bilibili_registry.py -q
 ```
 
 本模块不截屏、不上传 Actions artifacts，不保存视频、Cookie、个人域名或部署凭证。工作流独立运行，不改动 Push 其他业务的配置、依赖安装和调度。
+
+2026-12-11 [macOS 无通知核验](https://github.com/FenLynn/push/actions/runs/48795531788)：
+痒痒看世界（565188607）12 条、有思独行（411491748）12 条、六水漫游
+（52459027）19 条均独立验证并发布。六水漫游第一页前两次为空、第三次取得正文，
+第二页一次恢复后正常；未使用 Cookie、代理或 NAS。通知及追剧作业均跳过。
+该次验证证明有界恢复处理了真实空响应，不保证平台永久可用；后续整轮失败仍保留旧快照。

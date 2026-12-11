@@ -26,6 +26,11 @@ test('DynSpace and personal-video requests send documented page/time fields with
   assert.equal(rows[0].ownerUid,uid);assert.equal(rows[0].id,id)
  }
 })
+test('an empty later page preserves verified candidates without starting another catalog',async()=>{
+ let calls=0;const diagnostics=[]
+ const rows=await fetchDynamics(uid,diagnostics,{maxPages:4,target:30,requester:async()=>{if(++calls===1)return Buffer.concat([envelope(),bytesField(2,'cursor-next'),numberField(3,1)]);throw Error('Empty anonymous gRPC response after bounded recovery')}})
+ assert.equal(calls,2);assert.equal(rows[0].id,id);assert.equal(rows.coverage.partial,true);assert.equal(rows.coverage.pages,1);assert.equal(rows.coverage.hasMore,true)
+})
 test('empty dynamics fall back once to a personal feed, then official archives with the exact requested owner',async()=>{
  let calls=0,web=0
  const rows=await collectOwnerCandidates(uid,[],{grpcFetcher:async(owner,diagnostics,options)=>{assert.equal(owner,uid);assert.equal(options.personal===true,++calls===2);throw Error('Empty anonymous gRPC response after bounded recovery')},fetcher:async(url,options)=>{web++;assert.equal(new URL(url).searchParams.get('mid'),uid);assert.equal(options.headers.Referer,'https://space.bilibili.com/'+uid+'/');assert.equal(options.headers.Cookie,undefined);return Response.json({code:0,data:{archives:[archive],page:{total:1}}})}})
@@ -43,6 +48,8 @@ test('official archive candidates still require independent matching gRPC owner,
  assert.equal(result.passed,true);result.runtime='github-actions';const snapshot=buildSnapshot(result,null,Date.now(),'123',uid);assert.equal(snapshot.items[0].published,published);assert.equal(snapshot.items[0].name,'Verified title');assert.equal(snapshot.uid,uid)
  const foreign=await runRoutes(async()=>Response.json({code:0,data:{archives:[archive]}}),async()=>{throw Error('No target-owned video metadata returned')},'grpc',async()=>({code:0,data:{bvid:id,pubdate:published,owner:{mid:'999'}}}),uid)
  assert.equal(foreign.passed,false);assert.throws(()=>buildSnapshot({...foreign,runtime:'github-actions'},snapshot,Date.now(),'123',uid))
+ const changedDate=await runRoutes(async()=>Response.json({code:0,data:{archives:[archive]}}),async()=>{throw Error('No target-owned video metadata returned')},'grpc',async()=>({code:0,data:{bvid:id,pubdate:published+1,owner:{mid:uid}}}),uid)
+ assert.equal(changedDate.passed,false);assert.match(changedDate.routes[0].skipped[0].error,/publication time mismatch/)
  for(const changed of [{upMid:999},{bvid:'not-a-video'},{pubdate:Math.floor(Date.now()/1000)+3600}])assert.throws(()=>normalizeOwnerArchives({code:0,data:{archives:[{...archive,...changed}]}},uid))
  assert.equal(normalizeOwnerArchives({code:0,data:{archives:[archive,archive]}},uid).length,1)
 })
