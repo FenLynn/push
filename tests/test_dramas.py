@@ -169,7 +169,7 @@ def test_cloud_collect_merges_and_retains_catalog_without_fetching_netdisks(setu
             self.calls.append((url, kwargs['params']['url']))
             return Response()
     session = Session()
-    assert collect(SHOW, store, NOW, session) == [1, 2, 3]
+    assert collect({**SHOW, 'sources': [SHOW['sources'][1]] * 3 + [SHOW['sources'][0]]}, store, NOW, session) == [1, 2, 3]
     assert len(session.calls) == 1 and session.calls[0][0].endswith('/api/drama-source')
     stored = copy.deepcopy(store.kv.data[PREFIX + 'feed:signal-2'])
     Response.status_code = 503

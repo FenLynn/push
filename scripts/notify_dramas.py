@@ -157,11 +157,15 @@ def collect(show, store, now, fetcher=None):
     if old and old.get('catalog') != catalog(show):
         old = None
     sources, good = [], 0
-    for source in show['sources'][:3]:
+    urls = []
+    for source in show['sources']:
         try:
             url = source_url(source.get('url'))
+            if url not in urls:
+                urls.append(url)
         except ValueError:
             continue  # Stored netdisk/resource links are never fetched.
+    for url in urls[:3]:
         previous = next((s for s in (old or {}).get('sources', []) if s.get('url') == url), {})
         try:
             response = session.get(SOURCE_API, params={'url': url}, timeout=22, allow_redirects=False)
