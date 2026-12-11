@@ -27,8 +27,10 @@ NOW = datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc)
 def test_only_original_beijing_slots_and_same_day_repairs_are_allowed():
     assert canonical_slot('2026-12-09T00:23:00Z', NOW) == '2026-12-09T00:23:00.000Z'
     assert canonical_slot('2026-12-09T20:23:00+08:00', NOW) == '2026-12-09T12:23:00.000Z'
+    assert canonical_slot('2026-12-09T12:23:15.000Z', NOW) == '2026-12-09T12:23:00.000Z'
+    assert canonical_slot('2026-12-09T20:23:59.999+08:00', NOW) == '2026-12-09T12:23:00.000Z'
     for value in ['', '2026-12-08T12:23:00Z', '2026-12-10T00:23:00Z',
-                  '2026-12-09T12:24:00Z', '2026-12-09T12:23:01Z', '2026-12-09T12:23:00']:
+                  '2026-12-09T12:24:00Z', '2026-12-09T12:22:59Z', '2026-12-09T12:23:00']:
         with pytest.raises(ValueError):
             canonical_slot(value, NOW)
 
@@ -36,8 +38,13 @@ def test_only_original_beijing_slots_and_same_day_repairs_are_allowed():
 def test_two_dispatches_cannot_collect_the_same_slot_but_same_run_can_recover():
     client = Database()
     first = canonical_slot('2026-12-09T12:23:00Z', NOW)
-    duplicate = canonical_slot('2026-12-09T20:23:00+08:00', NOW)
+    duplicate = canonical_slot('2026-12-09T20:23:15+08:00', NOW)
     assert claim('bilibili', first, client, 'first-run', '2026-12-09')[0]
     assert not claim('bilibili', duplicate, client, 'different-run', '2026-12-09')[0]
     assert claim('bilibili', duplicate, client, 'first-run', '2026-12-09')[0]
     assert not claim('bilibili', duplicate, client, 'first-run', '2026-12-10')[0]
+
+
+def test_future_timestamp_inside_current_minute_remains_rejected():
+    with pytest.raises(ValueError):
+        canonical_slot('2026-12-09T12:23:59Z', datetime(2026, 12, 9, 12, 23, 20, tzinfo=timezone.utc))

@@ -17,10 +17,11 @@ def canonical_slot(value, now):
             raise ValueError()
         local = instant.astimezone(BJT)
         if (local.date() != now.astimezone(BJT).date() or local.hour not in (8, 20)
-                or local.minute != 23 or local.second or local.microsecond or instant > now):
+                or local.minute != 23 or instant > now):
             raise ValueError()
-        # Equivalent ISO spellings must claim the same database key.
-        return instant.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+        # The existing dispatcher ticks at :15. Normalize its timestamp within
+        # the original minute so the tick and a same-day repair claim one slot.
+        return instant.astimezone(timezone.utc).replace(second=0, microsecond=0).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
     except (ValueError, TypeError, AttributeError):
         raise ValueError('Expected one of today\'s completed 08:23 or 20:23 Beijing slots') from None
 
