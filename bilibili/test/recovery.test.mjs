@@ -39,8 +39,15 @@ test('empty dynamics fall back once to a personal feed, then official archives w
 test('normal feeds do not incur fallback requests and denied feeds never invoke alternate routes',async()=>{
  let calls=0;const forbidden=async()=>{throw Error('Unexpected fallback')}
  assert.deepEqual(await collectOwnerCandidates(uid,[],{grpcFetcher:async()=>{calls++;return[{id,ownerUid:uid}]},fetcher:forbidden}),[{id,ownerUid:uid}]);assert.equal(calls,1)
- for(const reason of ['gRPC HTTP 412, status 7','Invalid gRPC envelope','gRPC timeout']){
+ for(const reason of ['gRPC HTTP 412, status 7','gRPC HTTP 200, status 7','gRPC HTTP 200, status 16','gRPC HTTP 403, status 2','Invalid gRPC envelope','gRPC timeout']){
   calls=0;await assert.rejects(collectOwnerCandidates(uid,[],{grpcFetcher:async()=>{calls++;throw Error(reason)},fetcher:forbidden}));assert.equal(calls,1)
+ }
+})
+test('an unavailable personal-video RPC does not suppress the final public archive lookup',async()=>{
+ for(const status of [2,12]){
+  let calls=0,web=0;const diagnostics=[]
+  const rows=await collectOwnerCandidates(uid,diagnostics,{grpcFetcher:async(owner,steps,options)=>{calls++;assert.equal(owner,uid);if(!options.personal)throw Error('Empty anonymous gRPC response after bounded recovery');throw Error('gRPC HTTP 200, status '+status)},fetcher:async(url,options)=>{web++;assert.equal(new URL(url).hostname,'api.bilibili.com');assert.equal(new URL(url).searchParams.get('mid'),uid);assert.equal(options.headers.Cookie,undefined);return Response.json({code:0,data:{archives:[archive]}})}})
+  assert.equal(calls,2);assert.equal(web,1);assert.equal(rows[0].ownerUid,uid);assert.equal(rows.coverage.fallback,'official-owner-archives')
  }
 })
 test('official archive candidates still require independent matching gRPC owner, BV and exact publication date',async()=>{

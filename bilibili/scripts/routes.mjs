@@ -43,13 +43,17 @@ export function normalizeOwnerArchives(data,uid,now=Date.now()){
 
 export async function collectOwnerCandidates(uid,diagnostics,{fetcher=fetch,grpcFetcher=fetchDynamics}={}){
   const limits=uid===UID?{}:{maxPages:4,target:12}
+  // gRPC UNKNOWN(2) or UNIMPLEMENTED(12) means this RPC is unavailable, not
+  // that another documented public catalog is forbidden. PERMISSION_DENIED,
+  // UNAUTHENTICATED, HTTP denial and malformed payloads remain final.
+  const unavailable=error=>/Empty anonymous gRPC response|No target-owned video metadata/.test(error.message)||/^gRPC HTTP 200, status (2|12)$/.test(error.message)
   try{return await grpcFetcher(uid,diagnostics,limits)}catch(error){
-    // Explicit platform denial is final. Only an empty successful public feed
+    // Explicit platform denial is final. An empty or unsupported public feed
     // warrants one alternate public feed and one anonymous archive lookup.
-    if(!/Empty anonymous gRPC response|No target-owned video metadata/.test(error.message))throw error
+    if(!unavailable(error))throw error
   }
   try{const items=await grpcFetcher(uid,diagnostics,{...limits,personal:true});items.coverage={...items.coverage,fallback:'personal-videos'};return items}catch(error){
-    if(!/Empty anonymous gRPC response|No target-owned video metadata/.test(error.message))throw error
+    if(!unavailable(error))throw error
   }
   const data=await readJson(`https://api.bilibili.com/x/series/recArchivesByKeywords?mid=${uid}&keywords=&pn=1&ps=12`,'official-owner-archives',diagnostics,fetcher,uid)
   const items=normalizeOwnerArchives(data,uid);items.coverage={pages:1,hasMore:!!data.data?.page&&Number(data.data.page.total)>items.length,fallback:'official-owner-archives'};return items
