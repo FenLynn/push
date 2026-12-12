@@ -1,7 +1,8 @@
 import copy
 import unittest
+from unittest.mock import Mock
 from core.chengdu_land import (grid, parcel_code, classify_use, area, price, notice_id,
-    parse_result, aggregate, monthly_release, encode_ledger, decode_ledger)
+    parse_result, aggregate, monthly_release, encode_ledger, decode_ledger, land_transport, LandClient, LIST, CONTENT)
 from bs4 import BeautifulSoup
 
 
@@ -13,6 +14,56 @@ def row(*cells): return '<tr>' + ''.join('<td>' + str(c) + '</td>' for c in cell
 
 
 class LandTests(unittest.TestCase):
+    def test_fixed_relay_resources_and_no_arbitrary_proxy(self):
+        relay=('https://derp.660415.xyz:63542','local-test-only')
+        url, headers=land_transport(LIST, {'PageIndex':'2'}, relay)
+        self.assertEqual(url,relay[0]+'/chengdu-land/list')
+        self.assertEqual(headers,{'X-Crawler-Secret':'local-test-only'})
+        self.assertEqual(land_transport(CONTENT+'ABCdef123',None,relay)[0],relay[0]+'/chengdu-land/detail?id=ABCdef123')
+        self.assertEqual(land_transport(LIST,None,None),(LIST,{}))
+        for url, data in [('https://example.com/',None),(CONTENT+'ABC&url=https://example.com',None),
+                (CONTENT+'ABC&id=DEF',None),(CONTENT+'../admin',None),(LIST+'?id=A',None),
+                (CONTENT+'A',{'write':'no'}),(LIST,{'__VIEWSTATE':'x'*65537})]:
+            with self.assertRaises(ValueError): land_transport(url,data,relay)
+        with self.assertRaises(ValueError):land_transport(LIST,None,('http://localhost','secret'))
+
+    def test_relay_marker_errors_and_redirects_never_fall_back_to_direct(self):
+        relay=('https://derp.660415.xyz:63542','local-test-only')
+        for status, headers in [(404,{}),(403,{}),(302,{}),(200,{})]:
+            client=LandClient(relay=relay)
+            session=Mock();response=Mock(status_code=status,headers=headers,content=b'<html>public</html>')
+            response.raise_for_status.return_value=None
+            session.request.return_value=response
+            client.local.session=session
+            with self.assertRaises(ValueError): client.request(LIST)
+            self.assertEqual(session.request.call_count,1)
+            args, kwargs=session.request.call_args
+            self.assertEqual(args[1],relay[0]+'/chengdu-land/list')
+            self.assertFalse(kwargs['allow_redirects'])
+        client=LandClient(relay=relay);session=Mock()
+        response=Mock(status_code=200,headers={'X-Chengdu-Land-Relay':'vps-caddy'},content=b'<html>public</html>')
+        session.request.return_value=response;client.local.session=session
+        self.assertEqual(client.request(LIST,{'PageIndex':'2'}),'<html>public</html>')
+        self.assertEqual(session.request.call_args.args[0],'POST')
+
+    def test_live_acceptance_is_read_only_and_checks_all_guards_first(self):
+        from scripts.verify_chengdu_land_relay import verify
+        client=Mock(relay=('https://derp.660415.xyz:63542','local-test-only'))
+        client.session.return_value.request.side_effect=[Mock(status_code=c) for c in [403,403,403,400,400,405]]
+        client.request.side_effect=[
+            '<input name="__VIEWSTATE" value="public">',
+            '<input id="TotalRecords" value="10"><div class="list-row"><div onclick="public()"></div></div>',
+            doc('成都市拍卖出让公告','')]
+        report=verify(client)
+        self.assertTrue(report['verified'])
+        self.assertEqual(report['storageWrites'],0)
+        self.assertEqual(client.session.return_value.request.call_count,6)
+        self.assertEqual(client.request.call_count,3)
+        blocked=Mock(relay=client.relay)
+        blocked.session.return_value.request.return_value.status_code=200
+        with self.assertRaises(ValueError):verify(blocked)
+        blocked.request.assert_not_called()
+
     def test_official_ids_use_and_units(self):
         self.assertEqual(notice_id('LandNoticeContent.aspx?id=ABCD'), 'ABCD')
         self.assertEqual(parcel_code(' SLG-（07）-2026-017 '), 'SLG-(07)-2026-017')

@@ -15,7 +15,7 @@ import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
-from urllib.parse import urljoin, urlparse, parse_qs
+from urllib.parse import urljoin, urlparse, parse_qs, urlencode
 
 import requests
 from bs4 import BeautifulSoup
@@ -29,6 +29,28 @@ REGIONS = {'成都市', '市本级', '锦江区', '青羊区', '金牛区', '武
     '成都高新区', '天府新区', '四川天府新区', '成都东部新区', '龙泉驿区', '青白江区', '新都区',
     '温江区', '双流区', '郫都区', '新津区', '新津县', '简阳市', '都江堰市', '彭州市', '邛崃市',
     '崇州市', '金堂县', '大邑县', '蒲江县'}
+
+
+def land_transport(url, data, relay):
+    """Two canonical public resources; never pass an arbitrary URL to the VPS."""
+    parsed = urlparse(url)
+    if (parsed.scheme != 'https' or parsed.hostname != 'www.cdggzy.com' or parsed.port
+            or parsed.username or parsed.password or parsed.fragment):
+        raise ValueError('Non-canonical official land resource rejected')
+    if parsed.path == '/sitenew/notice/LandTrade/List.aspx' and not parsed.query:
+        resource = '/chengdu-land/list'
+    elif (parsed.path == '/sitenew/notice/LandTrade/LandNoticeContent.aspx'
+            and re.fullmatch(r'id=[A-Za-z0-9]{1,40}', parsed.query) and data is None):
+        resource = '/chengdu-land/detail?' + parsed.query
+    else:
+        raise ValueError('Only land list/form search and exact notice IDs are allowed')
+    if data is not None and (not isinstance(data, dict) or len(urlencode(data).encode()) > 65536):
+        raise ValueError('Public land form exceeds 64KB bound')
+    if relay:
+        from core.chengdu_public import RELAY_BASE
+        if relay[0] != RELAY_BASE or not relay[1] or any(c in relay[1] for c in '\r\n\0'):
+            raise ValueError('Land relay must reuse the fixed existing authenticated endpoint')
+    return (relay[0] + resource, {'X-Crawler-Secret': relay[1]}) if relay else (url, {})
 
 
 def compact(text):
@@ -340,7 +362,9 @@ def monthly_release(month, categories, ledger_hash):
 
 
 class LandClient:
-    def __init__(self, workers=3):
+    def __init__(self, workers=3, relay=None):
+        from core.chengdu_public import chengdu_relay_config
+        self.relay = chengdu_relay_config() if relay is None else relay
         self.local = threading.local()
         self.workers = min(3, max(1, workers))
         self.cache, self.lock, self.requests = {}, threading.Lock(), 0
@@ -353,18 +377,21 @@ class LandClient:
         return self.local.session
 
     def request(self, url, data=None):
-        if urlparse(url).hostname != 'www.cdggzy.com':
-            raise ValueError('Non-official land host rejected')
+        target, headers = land_transport(url, data, self.relay)
         for attempt in range(3):
             try:
-                response = self.session().request('POST' if data else 'GET', url, data=data,
+                response = self.session().request('POST' if data is not None else 'GET', target, data=data, headers=headers,
                     timeout=(10, 25), allow_redirects=False)
                 with self.lock: self.requests += 1
+                if self.relay and response.status_code == 404:
+                    raise ValueError('Land relay routes unavailable; hot reload the reviewed Caddy config first')
                 if response.status_code in (401, 403, 412, 429):
-                    raise ValueError(f'Official land access unavailable: HTTP {response.status_code}')
+                    raise ValueError(f'Land {"relay" if self.relay else "official"} access unavailable: HTTP {response.status_code}')
                 response.raise_for_status()
                 if response.status_code != 200 or len(response.content) > 4 * 1024 * 1024:
                     raise ValueError('Unexpected official land response')
+                if self.relay and response.headers.get('X-Chengdu-Land-Relay') != 'vps-caddy':
+                    raise ValueError('Land relay marker missing; response not certified')
                 return response.content.decode('utf-8-sig')
             except requests.RequestException:
                 if attempt == 2: raise

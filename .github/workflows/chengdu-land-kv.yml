@@ -15,6 +15,10 @@ on:
       dry_run:
         type: boolean
         default: false
+      verify_only:
+        type: boolean
+        description: Only certify existing VPS guards and real public GET/form POST; no KV writes
+        default: false
 concurrency:
   group: estate-core-kv-single-writer
   cancel-in-progress: false
@@ -31,13 +35,15 @@ jobs:
         with:
           env_text: ${{ secrets.PUSH_ENV_FILE }}
       - run: pip install requests==2.32.5 beautifulsoup4==4.14.3 python-dotenv==1.1.1
+      - name: Reuse existing Chengdu secret from Actions or PUSH_ENV_FILE
+        env:
+          CHENGDU_RELAY_SECRET: ${{ secrets.CHENGDU_RELAY_SECRET }}
+        run: python scripts/configure_chengdu_relay.py
       - run: python -m unittest discover -s tests -p 'test_chengdu_land.py'
-      - name: Read-only official network diagnostics
-        run: |
-          python -c "import socket;print('Public DNS:',sorted({x[4][0] for x in socket.getaddrinfo('www.cdggzy.com',443)}))"
-          curl -4 -I --connect-timeout 8 --max-time 15 'https://www.cdggzy.com/sitenew/notice/LandTrade/List.aspx' || true
-          curl -6 -I --connect-timeout 5 --max-time 8 'https://www.cdggzy.com/sitenew/notice/LandTrade/List.aspx' || true
+      - name: Read-only VPS guards and official public resource acceptance
+        run: python scripts/verify_chengdu_land_relay.py
       - name: Public source matching, compact evidence and exact KV readback
+        if: ${{ !inputs.verify_only }}
         env:
           HISTORY: ${{ inputs.history && '1' || '' }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
@@ -50,7 +56,7 @@ jobs:
           if [ -n "$DRY_RUN" ]; then args+=(--dry-run); fi
           python -u scripts/collect_chengdu_land.py "${args[@]}"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && !inputs.verify_only }}
         with:
           name: chengdu-land-audit
           path: artifacts/chengdu-land.json
