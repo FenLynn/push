@@ -12,7 +12,7 @@ from core.macro_core_kv import MacroKVArchive, digest
 from core.macro_core_sources import OfficialMacroClient, document, month_end, row
 
 GROUPS = {'realestate', 'estate_chengdu_price', 'estate_xian_price', 'estate_sales',
-          'estate_supply', 'estate_funding', 'estate_credit', 'estate_land', 'estate_chengdu_transactions'}
+          'estate_supply', 'estate_funding', 'estate_credit', 'estate_land', 'estate_chengdu_transactions', 'estate_chengdu_land'}
 NBS = 'https://www.stats.gov.cn/sj/zxfb/'
 MOF = 'https://gks.mof.gov.cn/tongjishuju/'
 PBC = 'https://www.pbc.gov.cn/goutongjiaoliu/113456/113469/index.html'

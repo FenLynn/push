@@ -1,0 +1,52 @@
+name: "Estate: Chengdu land in KV"
+on:
+  workflow_dispatch:
+    inputs:
+      history:
+        type: boolean
+        description: Recheck complete public result history (otherwise incremental)
+        default: false
+      from_year:
+        description: First official publication year
+        default: '2013'
+      to_year:
+        description: Last year (empty means current year)
+        default: ''
+      dry_run:
+        type: boolean
+        default: false
+concurrency:
+  group: estate-core-kv-single-writer
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ./.github/actions/load-dotenv
+        with:
+          env_text: ${{ secrets.PUSH_ENV_FILE }}
+      - run: pip install requests==2.32.5 beautifulsoup4==4.14.3 python-dotenv==1.1.1
+      - run: python -m unittest discover -s tests -p 'test_chengdu_land.py'
+      - name: Public source matching, compact evidence and exact KV readback
+        env:
+          HISTORY: ${{ inputs.history && '1' || '' }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          FROM_YEAR: ${{ inputs.from_year }}
+          TO_YEAR: ${{ inputs.to_year }}
+        run: |
+          args=(--from-year "$FROM_YEAR" --max-new-keys 240 --output artifacts/chengdu-land.json)
+          if [ -n "$TO_YEAR" ]; then args+=(--to-year "$TO_YEAR"); fi
+          if [ -n "$HISTORY" ]; then args+=(--history); fi
+          if [ -n "$DRY_RUN" ]; then args+=(--dry-run); fi
+          python -u scripts/collect_chengdu_land.py "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chengdu-land-audit
+          path: artifacts/chengdu-land.json
+          retention-days: 7
