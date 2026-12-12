@@ -32,6 +32,11 @@ jobs:
           env_text: ${{ secrets.PUSH_ENV_FILE }}
       - run: pip install requests==2.32.5 beautifulsoup4==4.14.3 python-dotenv==1.1.1
       - run: python -m unittest discover -s tests -p 'test_chengdu_land.py'
+      - name: Read-only official network diagnostics
+        run: |
+          python -c "import socket;print('Public DNS:',sorted({x[4][0] for x in socket.getaddrinfo('www.cdggzy.com',443)}))"
+          curl -4 -I --connect-timeout 8 --max-time 15 'https://www.cdggzy.com/sitenew/notice/LandTrade/List.aspx' || true
+          curl -6 -I --connect-timeout 5 --max-time 8 'https://www.cdggzy.com/sitenew/notice/LandTrade/List.aspx' || true
       - name: Public source matching, compact evidence and exact KV readback
         env:
           HISTORY: ${{ inputs.history && '1' || '' }}
