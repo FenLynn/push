@@ -115,4 +115,4 @@ jobs:
       - name: Incremental Chengdu residential land after the late evening check
         if: steps.nightly.outputs.needed == 'true' && endsWith(inputs.nightly_slot, '/23')
         continue-on-error: true
-        run: python -u scripts/collect_chengdu_land.py --max-new-keys 30
+        run: python -u scripts/collect_chengdu_land.py --incremental-only --max-new-keys 30

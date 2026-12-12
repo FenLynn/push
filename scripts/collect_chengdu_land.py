@@ -50,6 +50,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--history', action='store_true')
+    parser.add_argument('--incremental-only', action='store_true', help='Daily job: wait for verified initial history')
     parser.add_argument('--from-year', type=int, default=2013)
     parser.add_argument('--to-year', type=int, default=dt.date.today().year)
     parser.add_argument('--output')
@@ -68,6 +69,9 @@ def main():
         kv = CloudflareKVClient(timeout_seconds=30, direct=True)
     archive, client = LandArchive(kv), LandClient()
     notices = load_notices(archive)
+    if args.incremental_only and not notices:
+        print(json.dumps({'skipped': True, 'reason': 'land history not initialized; no source requests or KV writes'}))
+        return
     # Daily discovery only walks the current and previous year; history is explicit.
     start = args.from_year if args.history or not notices else dt.date.today().year - 1
     entries = list(client.discover(start, args.to_year))
