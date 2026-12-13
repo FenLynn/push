@@ -161,6 +161,35 @@ class LandTests(unittest.TestCase):
         wrong['landLedgers']['2026']['hash'] = 'incorrect'
         with self.assertRaises(RuntimeError):verify_land(kv,wrong,waits=())
 
+    def test_queued_writer_rechecks_before_staging_and_preserves_new_years(self):
+        from scripts.collect_chengdu_land import LandArchive, refresh_base, SCHEMA
+        from core.macro_core_kv import MemoryKV
+        kv = MemoryKV()
+        queued, first = LandArchive(kv), LandArchive(kv)
+        first.stage_ledger('2026',{'schema':SCHEMA, 'year':'2026','notices':{'A':{'id':'A'}}})
+        first.publish()
+        writes = list(kv.writes)
+        merged, notices = refresh_base(queued, {}, {'B':{'id':'B'}})
+        self.assertEqual(notices, {'A':{'id':'A'},'B':{'id':'B'}})
+        self.assertEqual(merged.original,first.manifest)
+        with self.assertRaises(RuntimeError):refresh_base(queued, {}, {'A':{'id':'A','changed':True}})
+        self.assertEqual(kv.writes,writes)
+
+    def test_withdrawn_observation_leaves_gap_not_zero_or_stale_value(self):
+        from scripts.collect_chengdu_land import LandArchive, GROUP
+        from core.macro_core_kv import MemoryKV
+        kv = MemoryKV()
+        a = LandArchive(kv)
+        for month in ['2026-01','2026-02']:
+            a.ingest(monthly_release(month,{'mixed':[{'area':10,'price':['mu',20]}]},'test'))
+        a.publish()
+        previous = a.manifest['parts'][GROUP+':2026']['key']
+        b = LandArchive(kv)
+        b.reconcile({(s['metric'],'2026-01-31') for s in a.manifest['series']})
+        b.publish()
+        self.assertTrue(all(s['count']==1 and s['latest']['date']=='2026-01-31' for s in b.manifest['series']))
+        self.assertIn('2026-02-28',kv.values[previous])
+
     def test_dedup_failure_and_later_correction(self):
         p = {'code':'CD2026-01','origin':'123','notice':'A','published':'2026-12-09','rank':1,
             'status':'sold','kind':'residential','date':'2026-12-09','area':10000,'price':['floor',10000]}

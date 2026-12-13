@@ -16,6 +16,20 @@ class LandArchive(EstateKVArchive):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.land_pending, self.land_refs = {}, {}
+        self.expected_dates = None
+
+    def reconcile(self, expected_dates):
+        # A withdrawn sale can make a month (or just one category) disappear.
+        # Only remove it from the *new* view. Old hash-addressed shards survive.
+        self.expected_dates = expected_dates
+        for ref in self.manifest['parts'].values():
+            if ref['group'] != GROUP:
+                continue
+            for series in self.shard(GROUP, ref['year'])['series'].values():
+                for date in list(series['points']):
+                    if (series['metric'], date) not in expected_dates:
+                        del series['points'][date]
+                        self.changed += 1
 
     def stage_ledger(self, year, ledger):
         envelope = json.loads(encode_ledger(ledger))
@@ -31,6 +45,8 @@ class LandArchive(EstateKVArchive):
         if current.get('landLedgers', {}) != self.original.get('landLedgers', {}):
             raise RuntimeError('Land ledger changed concurrently; rerun the serialized collector')
         super()._rebase(current)
+        if self.expected_dates is not None:
+            self.reconcile(self.expected_dates)
         self.pending.update(self.land_pending)
         self.manifest.setdefault('landLedgers', {}).update(self.land_refs)
 
@@ -46,6 +62,25 @@ def load_notices(archive):
             raise ValueError('Land ledger identity mismatch')
         notices.update(ledger['notices'])
     return notices
+
+
+def refresh_base(archive, notices, updates):
+    """A queued job may have read the preceding writer's parent generation."""
+    fresh = LandArchive(archive.kv)
+    if fresh.original != archive.original:
+        if fresh.original.get('generation', 0) <= archive.original.get('generation', 0):
+            raise RuntimeError('Older or divergent KV manifest before land staging')
+        if fresh.original.get('landLedgers') != archive.original.get('landLedgers'):
+            current = load_notices(fresh)
+            if not notices.keys() <= current.keys():
+                raise RuntimeError('Land evidence missing from newer generation')
+            for key, notice in updates.items():
+                if current.get(key) not in (notices.get(key), notice):
+                    raise RuntimeError('Same notice changed during collection; retry from current evidence')
+            notices = current
+        archive = fresh
+    notices.update(updates)
+    return archive, notices
 
 
 def verify_land(kv, manifest, waits=(10, 20, 40, 60)):
@@ -119,13 +154,15 @@ def main():
         legacy = client.legacy_plans(args.to_year)
         print(json.dumps({'legacyPlanCodes': len(legacy.plans), 'amendments': len(legacy.changes),
                           'unreadablePlans': len(legacy.unreadable)}), flush=True)
+    updates = {}
     for i, notice in enumerate(client.collect(todo, legacy), 1):
         if notice.get('error') and notice['id'] in notices and not notices[notice['id']].get('error'):
             # A transport outage must not erase a previously verified result.
             print(json.dumps({'retainedNotice': notice['id'], 'error': notice['error']}), flush=True)
             continue
-        notices[notice['id']] = notice
+        updates[notice['id']] = notice
         if i % 50 == 0: print(f'land: {i}/{len(todo)} public result notices parsed', flush=True)
+    archive, notices = refresh_base(archive, notices, updates)
     months, audit = aggregate(notices)
     errors = [{'id': n['id'], 'date': n['published'], 'error': n['error']} for n in notices.values() if n.get('error')]
     unresolved = [r for n in notices.values() for r in n['rows'] if r['status'] == 'unresolved']
@@ -134,11 +171,15 @@ def main():
         ledger = {'schema': SCHEMA, 'year': year,
             'notices': {id: n for id, n in notices.items() if n['published'].startswith(year)}}
         archive.stage_ledger(year, ledger)
+    expected_dates = set()
     for month, categories in sorted(months.items()):
         # Fingerprint only this month's verified parcels; later months must not
         # rewrite all old monthly observations or create duplicate snapshots.
-        archive.ingest(monthly_release(month, categories, hash_data(categories)))
+        release = monthly_release(month, categories, hash_data(categories))
+        archive.ingest(release)
+        expected_dates.update((r['metric'], r['date']) for r in release['records'])
     if not months: raise RuntimeError('No completely verified residential month; no price/zero substitution')
+    archive.reconcile(expected_dates)
     archive.source_status(GROUP)
     if audit['blockedMonths']:
         archive.manifest['sources'][GROUP]['status'] = 'partial'
