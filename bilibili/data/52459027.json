@@ -1,13 +1,15 @@
 {
   "schemaVersion": 1,
   "uid": "52459027",
+  "avatar": "https://i1.hdslb.com/bfs/face/ea5eb1ac343b71f9b3b649829be426d3f5022075.jpg",
   "authorName": "六水漫游",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1797121505871,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49045354936",
+  "fetchedAt": 1797151717215,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49088915293",
   "items": [
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/d5357828b06ce261ae0506f2a111a7431f326556.jpg",
       "kind": "video",
       "id": "BV1up1xzpE7E",
       "name": "桃花源脚下的湖南小城，硬核到怀疑人生！",
@@ -16,6 +18,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/e2f97340769ea4a62ed86b5fc054184ac460a269.jpg",
       "kind": "video",
       "id": "BV1LCsG6fEks",
       "name": "我来到了消失的云梦泽！",
@@ -24,6 +27,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/e989c3677596a23da48bcd20aea25acefbb1b021.jpg",
       "kind": "video",
       "id": "BV13ZpV6nEMj",
       "name": "社牛养成记：沿平陆运河旅行，撞见广西老表的秋天",
@@ -32,6 +36,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/6dd302bfae712b2a8678cd9a5782ca4ab0990c89.jpg",
       "kind": "video",
       "id": "BV1AgYd6SEQQ",
       "name": "潮汕最复古的美食小镇！从3元甜汤到百鸟朝凰【回乡偶书03】",
@@ -40,6 +45,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/b95ab8c4858b57378ceed578354e14dfebbbcd4d.jpg",
       "kind": "video",
       "id": "BV1LXgN6BE2i",
       "name": "美食无需多言了，其实我们汕头还有很多宝藏【回乡偶书02】",
@@ -48,6 +54,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/fd7992b751a2bb4edd108d4305ef93ba2115badc.jpg",
       "kind": "video",
       "id": "BV1xqNJ67Ejj",
       "name": "走，跟我回潮汕【回乡偶书01】",
@@ -56,6 +63,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/f721e3afc4327d2905a887a556da429540a0b554.jpg",
       "kind": "video",
       "id": "BV1CYEu6jEPK",
       "name": "去了趟大凉山，比想象中更精彩！【大横断风物纪行03】",
@@ -64,6 +72,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/95a2035638c9f9bce6c4a7d09a2837a53376549c.jpg",
       "kind": "video",
       "id": "BV1z4Lj6XEnA",
       "name": "探访川西古老县城，寻找“陨石猎人”【大横断风物纪行02】",
@@ -72,6 +81,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/710a42c36eaa31a7d3e723290a618a52cf50042b.jpg",
       "kind": "video",
       "id": "BV1LFojB2EAh",
       "name": "我来到茶马古道起点，不小心拍了一集向往的生活【大横断风物纪行01】",
@@ -80,6 +90,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/e42636bf72dc03a2bb36a4750e7db3334b680be9.jpg",
       "kind": "video",
       "id": "BV1iyXNBGESf",
       "name": "【第4集】漫游十三朝古都西安，不期而遇的5件小事",
@@ -88,6 +99,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/1e48ed85a2786c5f74743d6d0575e5ee7e8e8be2.jpg",
       "kind": "video",
       "id": "BV1UfwbzpEmv",
       "name": "【第3集】水的味道，秦岭知道！",
@@ -96,6 +108,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/57801ff4ff8f54c399197fe6ce4aae86685b7bca.jpg",
       "kind": "video",
       "id": "BV1PVASzBEjd",
       "name": "【第2集】秦岭南麓，21号信箱，追飞机的人",
@@ -104,6 +117,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/f9bffb37a3082a90fe7135802ba3ed20178e2dca.jpg",
       "kind": "video",
       "id": "BV1ZdFoz3EJW",
       "name": "【第1集】老天爷在秦岭南麓给我安排了鹮鹮相扣的人生故事！",
@@ -112,6 +126,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/eedd9b096aa29229cb43e31c9a217b54d6af22e3.jpg",
       "kind": "video",
       "id": "BV1LBiTBTETq",
       "name": "生命奇观！我在鄱阳湖拍到了“大地之树”",
@@ -120,6 +135,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/ef41cff2cc7603f12b5b45597b6c10bf90e5e3f3.jpg",
       "kind": "video",
       "id": "BV19pBaB3Ep4",
       "name": "秋天自驾探索四川“地理变脸”，大地是最好的艺术家！",
@@ -128,6 +144,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/a799eb8daea5b3456d972314ac2a070dab26388c.jpg",
       "kind": "video",
       "id": "BV1y2mUBwEme",
       "name": "-25℃搭乘雪国列车穿越大兴安岭，感受中国最北极的冬天",
@@ -136,6 +153,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/15a9680882eae7f851ac4ed488629260e99b6805.jpg",
       "kind": "video",
       "id": "BV1GvUsBjEvY",
       "name": "我来到云南最后的秘境，时间在这里有不同的模样",
@@ -144,6 +162,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/1cd8bf935b467c2480a480f43b145693cc9c7d45.jpg",
       "kind": "video",
       "id": "BV1vpyDB1EnP",
       "name": "自驾云南香格里拉，和《再会长江》里十年蜕变的茨姆再次相遇！",
@@ -152,6 +171,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/b7e47fe05e09f56ccbc0f88a286ddf818b83371b.jpg",
       "kind": "video",
       "id": "BV1MKWVzFE6w",
       "name": "一场双向治愈：我带他们看天空浏阳，他们带我回田野童年",
