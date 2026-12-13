@@ -1,13 +1,15 @@
 {
   "schemaVersion": 1,
   "uid": "3493284731161218",
+  "avatar": "https://i0.hdslb.com/bfs/face/ddfa7c1ebf3f023bd9fbccc62a69a8fac6414c10.jpg",
   "authorName": "前线分析",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1797121416037,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49045354936",
+  "fetchedAt": 1797151621483,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49088915293",
   "items": [
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/da039920af64e4178e7c832289885388d20e4544.jpg",
       "kind": "video",
       "id": "BV1tryhYHEHD",
       "name": "斯摩棱斯克之战：苏联是如何用“人海防线”抗住德军的闪击攻势？",
@@ -16,6 +18,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/56222627deaab11ce0281cfa14f5b4b50c1c8cbc.jpg",
       "kind": "video",
       "id": "BV1AX2oYoEk3",
       "name": "白俄罗斯合围战：德军仅用两周时间就给苏联打得摇摇欲坠",
@@ -24,6 +27,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/ee6f1a582bb5bab8f41fba65b5fb16c94743d0b8.jpg",
       "kind": "video",
       "id": "BV1DP2SYjEU1",
       "name": "巴巴罗萨行动：希特勒打算如何用380万人去征服1.7亿人？",
@@ -32,6 +36,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/99c79bfd53799f19a962b7977ee78d25e152aa91.jpg",
       "kind": "video",
       "id": "BV1qY2SY4Eui",
       "name": "巴巴罗萨行动前夜：为何380万德军压境，苏联却丝毫不慌？",
@@ -40,6 +45,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/d1e37319506fd12f416f99fff9beca34bbbabefa.jpg",
       "kind": "video",
       "id": "BV1cK4mebEnN",
       "name": "德军王牌军团：骷髅师，街头混混拼凑的草台班子却可以叱咤东线",
@@ -48,6 +54,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/b3a564b2360f40951566c1d0d4df468fb2b2c4f3.jpg",
       "kind": "video",
       "id": "BV1zUWSeoEvt",
       "name": "盘点二战五大战区：东、西、南线，哪个难度更低、存活率更高？",
@@ -56,6 +63,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/df020f1a039e2bddcc673cb50fd2e30d121c0953.jpg",
       "kind": "video",
       "id": "BV17r421M7q6",
       "name": "二战后期：美国为了击垮日本内圈，为何登陆菲律宾而不是中国？",
@@ -64,6 +72,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/ddb9e918ca4f1febbf068378f82fef2e976418a3.jpg",
       "kind": "video",
       "id": "BV1kb421J7bK",
       "name": "五星上将：欧内斯特·金，让美国海军雄起太平洋的“两洋之王”",
@@ -72,6 +81,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/2b5eb8aa7e2357381b410932c63454addd8985c3.jpg",
       "kind": "video",
       "id": "BV1U4421Z7D7",
       "name": "当1929年全球经济大萧条时，各国人民都是怎么熬过去的？",
@@ -80,6 +90,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/6918d85ae89f28730d4435d4ddafae5ab05b658c.jpg",
       "kind": "video",
       "id": "BV19E4m1R7WU",
       "name": "策反英国国王：希特勒当年是如何打算“精神征服”英国的？",
@@ -88,6 +99,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/7644b7a55b4c5f29e24d4187619b1306ef003928.jpg",
       "kind": "video",
       "id": "BV1dy411q74M",
       "name": "美国大选的分量有多大？1940年的选举直接影响了世界大战的走势",
@@ -96,6 +108,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/73a86431cda5a52d556b2065253ea8272c7e9bf6.jpg",
       "kind": "video",
       "id": "BV1dx4y1t7Lt",
       "name": "希特勒的“法西斯导师”：墨索里尼，凭一己之力给意大利带入深渊",
