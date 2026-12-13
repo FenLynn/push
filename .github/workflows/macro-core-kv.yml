@@ -52,7 +52,12 @@ concurrency:
   group: macro-core-kv-single-writer
   cancel-in-progress: false
 jobs:
+  migration-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'V1 writes suspended during single-copy migration. Readers retain the verified archive.'
   collect:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

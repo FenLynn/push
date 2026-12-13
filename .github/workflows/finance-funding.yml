@@ -14,7 +14,12 @@ on:
         default: false
   workflow_call:
 jobs:
+  migration-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'V1 funding snapshot frozen while preparing the KV-only incremental writer.'
   collect:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 90
     concurrency:
