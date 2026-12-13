@@ -1,13 +1,15 @@
 {
   "schemaVersion": 1,
   "uid": "386875271",
+  "avatar": "https://i2.hdslb.com/bfs/face/1250f26dd2ddb0cbe42152e23ae5f622b292b704.jpg",
   "authorName": "小笼包和冰赤豆",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1797121437808,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49045354936",
+  "fetchedAt": 1797151652673,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49088915293",
   "items": [
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/55c627e982c951ae06a0c04314308c6087d74719.jpg",
       "kind": "video",
       "id": "BV1ZFkxz4EQT",
       "name": "长征的背面，被留下的人，生还几何？丨细读《长征》05",
@@ -16,6 +18,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/052e046f6e8933f12245748c00021fa17e43f640.jpg",
       "kind": "video",
       "id": "BV1aBWR6TE9V",
       "name": "红军军长投敌，还带敌机炸瑞金？丨细读《长征》04",
@@ -24,6 +27,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/44b4b1209d971eecbb7b2fca880de23deb2b310f.jpg",
       "kind": "video",
       "id": "BV1vjxw68EVc",
       "name": "电视剧《长征》解说03：博洛互怼，苏联留子大论战",
@@ -32,6 +36,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/8b23e52aa24a23cfbb6f3ebd531a667511c50f5f.jpg",
       "kind": "video",
       "id": "BV1sKJ26WEj9",
       "name": "电视剧《长征》解说02：为什么短促突击不能取胜",
@@ -40,6 +45,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/01b968f6cb042f105843a0896cbb38f509332b15.jpg",
       "kind": "video",
       "id": "BV1bPYc6NEEG",
       "name": "电视剧《长征》解说01：教员桌上的《离骚》和《反杜林论》，导演到底想说什么？",
