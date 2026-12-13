@@ -1,13 +1,15 @@
 {
   "schemaVersion": 1,
   "uid": "565188607",
+  "avatar": "https://i1.hdslb.com/bfs/face/c384cb2d1d9bf6c34f1d5c3724fa0f0bf26e4086.jpg",
   "authorName": "痒痒看世界",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1797121514632,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49045354936",
+  "fetchedAt": 1797151737048,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49088915293",
   "items": [
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/fdd82fa135c8c6edf1f0c420a4785e53acc2feab.jpg",
       "kind": "video",
       "id": "BV1LYCqztEoU",
       "name": "湖北的鄂州和黄冈，市中心距离最近的两座地级市！",
@@ -16,6 +18,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/65c8199d407a8eee6d95e548af9afa7bff7a236b.jpg",
       "kind": "video",
       "id": "BV1WUsw6yENQ",
       "name": "亚洲最大的旱洞腾龙洞，它就在湖北恩施州的利川！",
@@ -24,6 +27,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/b42f5074efbbcab5af420fc078148d9240a621a2.jpg",
       "kind": "video",
       "id": "BV1G6xZ6HE5R",
       "name": "广西柳州不止有螺蛳粉，还有宝藏县城融水和融安！",
@@ -32,6 +36,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/d39a82b6c947aee7c444c4116d3b69ca539c96b5.jpg",
       "kind": "video",
       "id": "BV1doxS6qEzY",
       "name": "三亚两千5晚和两千1晚的酒店有什么区别？带妈妈来三亚度假，开启躺平吃喝模式！",
@@ -40,6 +45,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/be7462249d07a853f653905e622cbafb55a3d736.jpg",
       "kind": "video",
       "id": "BV13PnK64E16",
       "name": "海南最遗憾的城市五指山，从州府变成普通县级市！",
@@ -48,6 +54,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/c29ca3e6e1bc623917772ee2913016c79e85e4a3.jpg",
       "kind": "video",
       "id": "BV1krJ96kECd",
       "name": "海南岛的小众秘境，地理中心琼中县！",
@@ -56,6 +63,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/736364b7c99919ebbc6155cb0cac8421fabf344c.jpg",
       "kind": "video",
       "id": "BV1kvJB6aEJm",
       "name": "广西最散装的城市河池，市中心在金城江还是宜州？",
@@ -64,6 +72,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/520c7b0306d7140ee6e7f6846789e3da752c2372.jpg",
       "kind": "video",
       "id": "BV1daJ86hE4G",
       "name": "中越边境，越南芒街和广西东兴隔河相望，只需坐15元公交车就能回国！",
@@ -72,6 +81,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/bd6fab5186c6f2ea377a03bed55a6ac7552b6bcf.jpg",
       "kind": "video",
       "id": "BV18eJ26NERi",
       "name": "越南第三大城市海防，一座低调的港口直辖市！",
@@ -80,6 +90,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/28018c75cff9f2f4b602b978791b7b85ad946061.jpg",
       "kind": "video",
       "id": "BV13Cpz6dEGk",
       "name": "越南的“小丽江”会安，这里不止有古镇还有大海！",
@@ -88,6 +99,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/b645a5594333ba4e1db307fc86c577e48584f122.jpg",
       "kind": "video",
       "id": "BV1VPpn66Eab",
       "name": "比归仁更小众的越南绥和，物价低到超乎想象！",
@@ -96,6 +108,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/d6ebb5773ced9e3e527b478e47c6908c16591921.jpg",
       "kind": "video",
       "id": "BV1k5HQ6gECy",
       "name": "越南归仁，外国游客极少，本地人的私藏度假地！",
