@@ -6,6 +6,10 @@ on:
         type: boolean
         description: Recheck complete public result history (otherwise incremental)
         default: false
+      repair_only:
+        type: boolean
+        description: Only recheck unresolved official notices already in KV (not with history or dry run)
+        default: false
       from_year:
         description: First official publication year
         default: '2013'
@@ -46,6 +50,7 @@ jobs:
         if: ${{ !inputs.verify_only }}
         env:
           HISTORY: ${{ inputs.history && '1' || '' }}
+          REPAIR: ${{ inputs.repair_only && '1' || '' }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
           FROM_YEAR: ${{ inputs.from_year }}
           TO_YEAR: ${{ inputs.to_year }}
@@ -53,6 +58,7 @@ jobs:
           args=(--from-year "$FROM_YEAR" --max-new-keys 240 --output artifacts/chengdu-land.json)
           if [ -n "$TO_YEAR" ]; then args+=(--to-year "$TO_YEAR"); fi
           if [ -n "$HISTORY" ]; then args+=(--history); fi
+          if [ -n "$REPAIR" ]; then args+=(--repair-only); fi
           if [ -n "$DRY_RUN" ]; then args+=(--dry-run); fi
           python -u scripts/collect_chengdu_land.py "${args[@]}"
       - uses: actions/upload-artifact@v4

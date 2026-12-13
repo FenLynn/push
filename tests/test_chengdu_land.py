@@ -129,6 +129,35 @@ class LandTests(unittest.TestCase):
         result = doc('挂牌会结果一览表(2026年11月27日到2026年12月09日)', row('序号','宗地编号','净用地面积','土地用途','成交价','竞得人') + row(1,'CD2026-01','1000平方米','住宅用地','380万元/亩','A'))
         self.assertEqual(parse_result(result, 'R','市本级',lambda _: '')['rows'][0]['status'], 'unresolved')
 
+    def test_timestamp_and_explicit_nonresidential_use(self):
+        result = doc('挂牌会结果一览表(2019年09月18日到2019年10月08日)',
+            row('宗地编号','土地用途','成交时间','成交价') +
+            row('510129009002GB00141BZD','工业用地','2019/10/8 14:02:13','13.33万元/亩'))
+        p = parse_result(result,'R','市本级',self.fail)['rows'][0]
+        self.assertEqual((p['date'],p['status']),('2019-10-08','excluded'))
+        self.assertEqual(classify_use('批发市场用地40年'),'other')
+        self.assertEqual(classify_use('住宅兼商业旅馆用地'),'mixed')
+        self.assertEqual(parcel_code('PD2025-10(X12-1 号地块）'),'PD2025-10(X12-1)')
+
+    def test_readback_waits_without_rewriting_anything(self):
+        from scripts.collect_chengdu_land import LandArchive, verify_land
+        from core.macro_core_kv import MemoryKV
+        kv = MemoryKV()
+        a = LandArchive(kv)
+        a.stage_ledger('2026',{'year':'2026','notices':{}})
+        a.ingest(monthly_release('2026-01',{'mixed':[{'area':10,'price':['mu',20]}]},'test'))
+        a.publish()
+        writes = list(kv.writes)
+        old = kv.get
+        kv.get = Mock(side_effect=[{'success':False,'error':'not found'}, old(a.key),
+            old(next(iter(a.manifest['parts'].values()))['key'])])
+        verify_land(kv,a.manifest,waits=(0,))
+        self.assertEqual(kv.writes,writes)
+        kv.get = old
+        wrong = copy.deepcopy(a.manifest)
+        wrong['landLedgers']['2026']['hash'] = 'incorrect'
+        with self.assertRaises(RuntimeError):verify_land(kv,wrong,waits=())
+
     def test_dedup_failure_and_later_correction(self):
         p = {'code':'CD2026-01','origin':'123','notice':'A','published':'2026-12-09','rank':1,
             'status':'sold','kind':'residential','date':'2026-12-09','area':10000,'price':['floor',10000]}
@@ -144,6 +173,13 @@ class LandTests(unittest.TestCase):
         conflict['B']['rows'][0]['area']=20000
         self.assertEqual(aggregate(conflict)[0], {})
         self.assertEqual(aggregate(conflict)[1]['blockedMonths'], ['2026-12'])
+        sites = {'A':{'rows':[dict(p,verifiedStreet='甲街道')]},
+                 'B':{'rows':[dict(p,notice='B',origin='456',date='2026-11-01',area=20000)]}}
+        self.assertTrue(aggregate(sites)[1]['conflicts'])
+        sites['B']['rows'][0]['verifiedStreet'] = '乙街道'
+        self.assertEqual(len(aggregate(sites)[0]),2)
+        sites['B']['rows'][0]['area'] = p['area']
+        self.assertTrue(aggregate(sites)[1]['conflicts'])
         notices['bad']={'published':'2026-12-01','rows':[],'error':'missing source'}
         self.assertEqual(aggregate(notices)[0], {})
 

@@ -3,6 +3,7 @@ import argparse
 import datetime as dt
 import json
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -40,16 +41,43 @@ def load_notices(archive):
         value = archive.request('get', ref['key'])
         if not value.get('success'): raise RuntimeError('Land evidence missing; refusing partial overwrite')
         ledger = decode_ledger(value['value'])
-        if ledger.get('schema') != SCHEMA or ledger.get('year') != year:
+        if (ledger.get('schema') != SCHEMA or ledger.get('year') != year
+                or hash_data(ledger) != ref['hash'] or len(ledger['notices']) != ref['notices']):
             raise ValueError('Land ledger identity mismatch')
         notices.update(ledger['notices'])
     return notices
+
+
+def verify_land(kv, manifest, waits=(10, 20, 40, 60)):
+    # KV reads can still see the parent generation after a successful PUT.
+    # Wait for the actual evidence and year hashes, without replaying writes.
+    def refs(m):
+        return {k: v for k, v in m['parts'].items() if v['group'] == GROUP}
+
+    expected = refs(manifest)
+    if not expected or not manifest.get('landLedgers'):
+        raise ValueError('Missing land evidence or year references')
+    for attempt in range(len(waits) + 1):
+        try:
+            reader = LandArchive(kv)
+            if (refs(reader.original) != expected or
+                    reader.original.get('landLedgers') != manifest['landLedgers']):
+                raise RuntimeError('Land KV manifest not current')
+            for ref in expected.values():
+                reader.shard(GROUP, ref['year'])  # also checks full content hash
+            return
+        except (RuntimeError, ValueError):
+            if attempt == len(waits):
+                raise
+            print(json.dumps({'kvReadback': 'waiting-for-propagation', 'waitSeconds': waits[attempt]}), flush=True)
+            time.sleep(waits[attempt])
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--history', action='store_true')
+    parser.add_argument('--repair-only', action='store_true', help='Recheck only unresolved official notices from the KV ledger')
     parser.add_argument('--incremental-only', action='store_true', help='Daily job: wait for verified initial history')
     parser.add_argument('--from-year', type=int, default=2013)
     parser.add_argument('--to-year', type=int, default=dt.date.today().year)
@@ -73,13 +101,21 @@ def main():
         print(json.dumps({'skipped': True, 'reason': 'land history not initialized; no source requests or KV writes'}))
         return
     # Daily discovery only walks the current and previous year; history is explicit.
-    start = args.from_year if args.history or not notices else dt.date.today().year - 1
-    entries = list(client.discover(start, args.to_year))
-    if not entries: raise RuntimeError('No public land result index entries')
-    cutoff = (dt.date.today() - dt.timedelta(days=45)).isoformat()
-    todo = [e for e in entries if args.history or e['id'] not in notices or e['published'] >= cutoff]
+    if args.repair_only:
+        if not notices or args.dry_run or args.incremental_only or args.history:
+            parser.error('Repair requires initialized KV and no other collection mode')
+        conflicts = {code for code, _ in aggregate(notices)[1]['conflicts']}
+        entries = [n for n in notices.values() if args.from_year <= int(n['published'][:4]) <= args.to_year]
+        todo = [n for n in entries if n.get('error') or any(
+            r['status'] == 'unresolved' or r['code'] in conflicts for r in n['rows'])]
+    else:
+        start = args.from_year if args.history or not notices else dt.date.today().year - 1
+        entries = list(client.discover(start, args.to_year))
+        if not entries: raise RuntimeError('No public land result index entries')
+        cutoff = (dt.date.today() - dt.timedelta(days=45)).isoformat()
+        todo = [e for e in entries if args.history or e['id'] not in notices or e['published'] >= cutoff]
     legacy = None
-    if args.history and any(e['published'] < '2018-01-01' for e in todo):
+    if (args.history or args.repair_only) and any(e['published'] < '2018-01-01' for e in todo):
         legacy = client.legacy_plans(args.to_year)
         print(json.dumps({'legacyPlanCodes': len(legacy.plans), 'amendments': len(legacy.changes),
                           'unreadablePlans': len(legacy.unreadable)}), flush=True)
@@ -127,15 +163,7 @@ def main():
     print(json.dumps({k: v for k, v in report.items() if k not in ('errors', 'unresolved')}, ensure_ascii=False), flush=True)
     if not args.dry_run:
         # Verify the exact published monthly observations, not a fresh source fetch.
-        readback = LandArchive(kv)
-        for meta in archive.manifest['series']:
-            if meta['group'] != GROUP: continue
-            for part, ref in archive.manifest['parts'].items():
-                if ref['group'] != GROUP: continue
-                expected = archive.shard(GROUP, ref['year'])['series'].get(meta['id'], {}).get('points', {})
-                actual = readback.shard(GROUP, ref['year'])['series'].get(meta['id'], {}).get('points', {})
-                if any(actual.get(d, {}).get('value') != p['value'] for d, p in expected.items()):
-                    raise RuntimeError('Land KV readback mismatch')
+        verify_land(kv, archive.manifest)
         print(json.dumps({'verified': True, 'storage': 'kv', 'group': GROUP}))
 
 

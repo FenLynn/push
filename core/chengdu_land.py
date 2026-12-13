@@ -60,8 +60,9 @@ def compact(text):
 
 def parcel_code(text):
     code = compact(text).upper()
+    code = re.sub(r'\(([A-Z]\d+(?:-\d+)?)号地块\)$', r'(\1)', code)
     return code if ((re.search(r'(?:19|20)\d{2}', code) and re.search(r'[A-Z]', code)) or
-        re.fullmatch(r'\d{12}GB\d{5}(?:\(BZD\))?', code)) and len(code) < 100 else None
+        re.fullmatch(r'\d{12}GB\d{5}(?:\(BZD\)|BZD)?', code)) and len(code) < 100 else None
 
 
 def hash_data(value):
@@ -147,7 +148,7 @@ def classify_use(text):
     if residential:
         # Ancillary public facilities alone do not turn residential zoning into commercial land.
         return 'mixed' if re.search(r'商业|商服|商务|商住|零售|旅馆|混合', text) else 'residential'
-    if re.search(r'工业|商业|商服|商务|仓储|教育|科研|公共|交通|公用|宗教|医疗|养老|体育|文化|社会福利|加油|绿地|停车场|社区服务', text):
+    if re.search(r'工业|商业|商服|商务|仓储|教育|科研|公共|交通|公用|宗教|医疗|养老|体育|文化|社会福利|加油|绿地|停车场|社区服务|旅馆用地|批发市场用地|机场用地|供热用地|其[他它]服务设施用地|新型产业用地|文体娱乐用地|供应设施用地|医卫慈善用地|殡葬用地|娱乐康体设施用地', text):
         return 'other'
     return 'unknown'
 
@@ -229,6 +230,7 @@ def original_parcels(html, origin_id):
             continue
         implicit = bool(re.search(r'平方米|[mM]2', header[area_col]))
         result[code] = {'use': compact(use), 'origin': origin_id,
+            'location': compact(field(header, row, ['宗地位置'])).removeprefix('四川'),
             'start': compact(field(header, row, ['起叫价', '起始价', '起价'])),
             'area': area(row[area_col], implicit)}
     return result
@@ -250,11 +252,13 @@ def parse_result(html, id, region, fetch, legacy=None):
         sold_text = field(header, row, ['成交价'])
         buyer = field(header, row, ['竞得人', '受让人'])
         failed = bool(NOT_SOLD.search(compact(sold_text + buyer)))
-        day_text = compact(field(header, row, ['成交时间', '成交日期']))
-        day_match = re.search(r'(20\d{2})[-年/.](\d{1,2})[-月/.](\d{1,2})', day_text)
+        # Keep the space in "2019/10/8 14:02:13": compacting would read day 81.
+        day_text = unicodedata.normalize('NFKC', field(header, row, ['成交时间', '成交日期'])).strip()
+        day_match = re.search(r'(20\d{2})\s*[-年/.]\s*(\d{1,2})\s*[-月/.]\s*(\d{1,2})(?!\d)', day_text)
         day = dt.date(*map(int, day_match.groups())).isoformat() if day_match else title_day
         use = compact(field(header, row, ['土地用途', '用地性质']))
         pending.append({'code': code, 'date': day, 'published': published, 'status': 'failed' if failed else 'sold',
+            'location': compact(field(header, row, ['宗地位置'])).removeprefix('四川'),
             'use': use, 'kind': classify_use(use), 'price_text': sold_text, 'header': next((h for h in header if '成交价' in h), ''),
             'area_text': field(header, row, ['净用地面积', '宗地面积', '出让面积']), 'notice': id, 'region': region})
     if not pending:
@@ -274,6 +278,18 @@ def parse_result(html, id, region, fetch, legacy=None):
     order = {nid: i for i, (nid, _) in enumerate(links)}
     for row in pending:
         plan = plans.get(row['code'])
+        # A bracketed local lot suffix can be absent from a result. Require
+        # exact site and area within the same linked notice, never fuzzy search.
+        if not plan and re.fullmatch(r'PD20\d\d-\d+', row['code']) and row['location']:
+            candidates = [p for k, p in plans.items()
+                          if re.fullmatch(re.escape(row['code']) + r'\([A-Z]\d+(?:-\d+)?\)', k)
+                          and p['location'] == row['location']]
+            if len(candidates) == 1:
+                try:
+                    if abs(area(row['area_text']) - candidates[0]['area']) <= .15:
+                        plan = candidates[0]
+                except ValueError:
+                    pass
         if (legacy and not origins and row['status'] == 'sold' and row['kind'] != 'other'
                 and published < '2018-01-01'):
             plan = legacy.match(row, title)
@@ -297,13 +313,17 @@ def parse_result(html, id, region, fetch, legacy=None):
                 row['area'] = area(row['area_text'])
                 if plan and abs(row['area'] - plan['area']) > .15:
                     raise ValueError('Original/result net land area conflict')
+                if plan and row['location'] and row['location'] == plan['location']:
+                    street = re.match(r'(.+?街道)', row['location'])
+                    if street:
+                        row['verifiedStreet'] = street[1]
                 row['price'] = price(row['price_text'], row['header'], plan['start'] if plan else '')
                 if row['price'] is None or row['kind'] == 'unknown':
                     raise ValueError('Result status/use unresolved')
             except ValueError as exc:
                 row['status'], row['error'] = 'unresolved', str(exc)
     for row in pending:
-        for key in ('price_text', 'header', 'area_text'): row.pop(key, None)
+        for key in ('price_text', 'header', 'area_text', 'location'): row.pop(key, None)
     return {'id': id, 'published': published, 'region': region, 'rows': pending,
         'digest': hash_data(pending)}
 
@@ -339,6 +359,12 @@ def aggregate(notices):
     for key, row in dedup.items(): codes.setdefault(key[0], []).append(row)
     for code, rows in codes.items():
         if len({r['date'] for r in rows}) > 1:
+            # Same printed number, independently verified different sites.
+            if (all(r.get('verifiedStreet') and r.get('origin') for r in rows)
+                    and len({r['verifiedStreet'] for r in rows}) == len(rows)
+                    and all(abs(a['area'] - b['area']) > .15
+                            for i, a in enumerate(rows) for b in rows[i+1:])):
+                continue
             conflicts.append((code, 'multiple-success-dates'))
             blocked.update(r['date'][:7] for r in rows)
     months = {}
