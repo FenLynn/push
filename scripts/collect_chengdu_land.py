@@ -78,7 +78,12 @@ def main():
     if not entries: raise RuntimeError('No public land result index entries')
     cutoff = (dt.date.today() - dt.timedelta(days=45)).isoformat()
     todo = [e for e in entries if args.history or e['id'] not in notices or e['published'] >= cutoff]
-    for i, notice in enumerate(client.collect(todo), 1):
+    legacy = None
+    if args.history and any(e['published'] < '2018-01-01' for e in todo):
+        legacy = client.legacy_plans(args.to_year)
+        print(json.dumps({'legacyPlanCodes': len(legacy.plans), 'amendments': len(legacy.changes),
+                          'unreadablePlans': len(legacy.unreadable)}), flush=True)
+    for i, notice in enumerate(client.collect(todo, legacy), 1):
         if notice.get('error') and notice['id'] in notices and not notices[notice['id']].get('error'):
             # A transport outage must not erase a previously verified result.
             print(json.dumps({'retainedNotice': notice['id'], 'error': notice['error']}), flush=True)

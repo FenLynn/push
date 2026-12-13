@@ -29,6 +29,7 @@ REGIONS = {'成都市', '市本级', '锦江区', '青羊区', '金牛区', '武
     '成都高新区', '天府新区', '四川天府新区', '成都东部新区', '龙泉驿区', '青白江区', '新都区',
     '温江区', '双流区', '郫都区', '新津区', '新津县', '简阳市', '都江堰市', '彭州市', '邛崃市',
     '崇州市', '金堂县', '大邑县', '蒲江县'}
+NOT_SOLD = re.compile(r'流拍|终止|中止|撤销|未成交|无竞买|无人竞|无人应价|无人报价|流标|无人报名')
 
 
 def land_transport(url, data, relay):
@@ -170,16 +171,20 @@ def area(text, implicit_square_metres=False):
 
 def price(text, header='', original_start=''):
     text = compact(text).replace(',', '')
-    if re.search(r'流拍|终止|中止|撤销|未成交|无竞买|无人竞', text):
+    if NOT_SOLD.search(text):
         return None
-    match = re.search(r'(\d+(?:\.\d+)?)(亿元|万元/亩|万元|元/平方米|元/㎡|元/亩)', text)
+    # NFKC folds ㎡ to m2. Legacy tables also use "万/亩" and "(万元/亩)".
+    units = r'(亿元|万元/亩|万/亩|万元(?!/)|元/平方米|元/[mM]2|元/亩)'
+    match = re.search(r'(\d+(?:\.\d+)?)\(?'+units, text)
     if not match and re.fullmatch(r'\d+(?:\.\d+)?', text):
-        match = re.search(r'(\d+(?:\.\d+)?)(亿元|万元/亩|万元|元/平方米|元/㎡|元/亩)', text + compact(header))
+        header_unit = re.search(units, compact(header))
+        if header_unit:
+            match = re.fullmatch(r'(\d+(?:\.\d+)?)'+units, text + header_unit[1])
     if not match or Decimal(match[1]) <= 0:
         raise ValueError('Successful result price/unit missing')
     value, unit = float(match[1]), match[2]
-    kind = {'万元/亩': 'mu', '元/亩': 'mu_yuan', '万元': 'total_wan', '亿元': 'total_yi'}.get(unit)
-    if unit in ('元/平方米', '元/㎡'):
+    kind = {'万元/亩': 'mu', '万/亩': 'mu', '元/亩': 'mu_yuan', '万元': 'total_wan', '亿元': 'total_yi'}.get(unit)
+    if unit in ('元/平方米', '元/m2', '元/M2'):
         kind = 'floor' if '楼面' in compact(text + header + original_start) else 'land_m2'
     if kind == 'mu_yuan': value, kind = value / 10000, 'mu'
     return [kind, value]
@@ -218,13 +223,18 @@ def original_parcels(html, origin_id):
         use = field(header, row, ['土地用途', '用地性质', '使用性质'])
         if not use:
             continue
+        area_col = next((i for i, label in enumerate(header)
+                         if re.search(r'^(?:净用地面积|宗地面积|用地面积|出让面积)', label)), None)
+        if area_col is None or area_col >= len(row):
+            continue
+        implicit = bool(re.search(r'平方米|[mM]2', header[area_col]))
         result[code] = {'use': compact(use), 'origin': origin_id,
             'start': compact(field(header, row, ['起叫价', '起始价', '起价'])),
-            'area': area(field(header, row, ['净用地面积', '宗地面积']), True)}
+            'area': area(row[area_col], implicit)}
     return result
 
 
-def parse_result(html, id, region, fetch):
+def parse_result(html, id, region, fetch, legacy=None):
     soup, title, published, links = notice_meta(html)
     if '结果' not in title:
         raise ValueError('Not a result notice')
@@ -239,7 +249,7 @@ def parse_result(html, id, region, fetch):
         code = parcel_code(row[code_col])
         sold_text = field(header, row, ['成交价'])
         buyer = field(header, row, ['竞得人', '受让人'])
-        failed = bool(re.search(r'流拍|终止|中止|撤销|未成交|无竞买|无人竞', sold_text + buyer))
+        failed = bool(NOT_SOLD.search(compact(sold_text + buyer)))
         day_text = compact(field(header, row, ['成交时间', '成交日期']))
         day_match = re.search(r'(20\d{2})[-年/.](\d{1,2})[-月/.](\d{1,2})', day_text)
         day = dt.date(*map(int, day_match.groups())).isoformat() if day_match else title_day
@@ -264,6 +274,9 @@ def parse_result(html, id, region, fetch):
     order = {nid: i for i, (nid, _) in enumerate(links)}
     for row in pending:
         plan = plans.get(row['code'])
+        if (legacy and not origins and row['status'] == 'sold' and row['kind'] != 'other'
+                and published < '2018-01-01'):
+            plan = legacy.match(row, title)
         row['origin'] = plan['origin'] if plan else (origins[0][0] if len(origins) == 1 else '')
         row['rank'] = order.get(id, 0)
         if row['status'] == 'sold':
@@ -361,6 +374,42 @@ def monthly_release(month, categories, ledger_hash):
         'records': records}
 
 
+class LegacyPlans:
+    """Early results lack process links. Never infer use from a parcel code."""
+    def __init__(self):
+        self.plans, self.changes, self.unreadable = {}, [], []
+
+    def add(self, entry, html, category):
+        soup, title, day, _ = notice_meta(html)
+        if day != entry['published']:
+            raise ValueError('Legacy plan publication date mismatch')
+        if category == '4':
+            self.changes.append((day, compact(soup.get_text()).upper()))
+            return
+        if '出让' not in title or '结果' in title:
+            return
+        for code, plan in original_parcels(html, entry['id']).items():
+            self.plans.setdefault((category, code), []).append((day, plan))
+
+    def match(self, row, title):
+        category = '7' if '拍卖' in title else '8' if '挂牌' in title else None
+        code, day = row['code'], row['date'] or row['published']
+        candidates = [(published, plan) for published, plan in self.plans.get((category, code), [])
+                      if published <= day]
+        if len(candidates) != 1:
+            return None
+        published, plan = candidates[0]
+        if any(published <= stamp <= row['published'] and code in text
+               and re.search('用途|用地性质|面积|终止|撤销|取消', text) for stamp, text in self.changes):
+            return None
+        try:
+            if abs(area(row['area_text']) - plan['area']) > .15:
+                return None
+        except ValueError:
+            return None
+        return plan
+
+
 class LandClient:
     def __init__(self, workers=3, relay=None):
         from core.chengdu_public import chengdu_relay_config
@@ -404,13 +453,16 @@ class LandClient:
         with self.lock: self.cache[id] = text
         return text
 
-    def discover(self, start_year, end_year, max_pages=70):
+    def discover(self, start_year, end_year, max_pages=70, *, category='2'):
+        if category not in ('2', '7', '8', '4'):
+            raise ValueError('Unsupported public land notice category')
         soup = BeautifulSoup(self.request(LIST), 'html.parser')
         seen, expected, count = set(), None, 0
         for page in range(1, max_pages + 1):
             data = {x['name']: x.get('value', '') for x in soup.select('input[name]')}
             data.pop('btnSearch' if page > 1 else 'btnChangePage', None)
-            data.update(PageSize='50', PageIndex=str(page), displaytypeval='2',
+            data.update(PageSize='50', PageIndex=str(page), displaytypeval=category,
+                divpudate='5', startDate=f'{start_year}-01-01', endDate=f'{end_year}-12-31',
                 **({'btnChangePage': ''} if page > 1 else {'btnSearch': ''}))
             soup = BeautifulSoup(self.request(LIST, data), 'html.parser')
             total = soup.select_one('#TotalRecords')
@@ -418,6 +470,8 @@ class LandClient:
             if not total or not index or index.get('value') != str(page):
                 raise ValueError('Official land pagination changed')
             expected = int(total['value']) if expected is None else expected
+            if int(total['value']) != expected:
+                raise ValueError('Land list changed during pagination')
             entries = []
             for el in soup.select('.list-row'):
                 title = el.select_one('[onclick]')
@@ -427,6 +481,8 @@ class LandClient:
                 if not match or len(cells) < 4: raise ValueError('Official result list schema changed')
                 id, date = notice_id(match[1]), cells[-1].get_text(strip=True)
                 dt.date.fromisoformat(date)
+                if not start_year <= int(date[:4]) <= end_year:
+                    raise ValueError('Official land date filter not applied')
                 if id in seen: raise ValueError('Repeated land page; refusing incomplete history')
                 seen.add(id); count += 1
                 entries.append({'id': id, 'published': date, 'region': compact(cells[0].get_text()).strip('【】'),
@@ -435,14 +491,34 @@ class LandClient:
             for entry in entries:
                 if start_year <= int(entry['published'][:4]) <= end_year and entry['region'] in REGIONS:
                     yield entry
-            if min(int(e['published'][:4]) for e in entries) < start_year or count >= expected:
+            if count == expected:
                 return
+            if count > expected or len(entries) != 50:
+                raise ValueError('Land list differs from advertised count')
         raise ValueError('Land page budget exhausted before requested range')
 
-    def collect(self, entries):
+    def legacy_plans(self, end_year):
+        index = LegacyPlans()
+        for category in ('4', '7', '8'):
+            entries = list(self.discover(2013, min(2017, end_year), category=category))
+            if not entries:
+                raise ValueError('Legacy land index missing; refusing partial matching')
+            def load(entry):
+                html = self.fetch(entry['id'])
+                try:
+                    index.add(entry, html, category)
+                except ValueError:
+                    if category == '4':
+                        raise
+                    index.unreadable.append(entry['id'])
+            with ThreadPoolExecutor(max_workers=self.workers) as pool:
+                list(pool.map(load, entries))
+        return index
+
+    def collect(self, entries, legacy=None):
         def parse(entry):
             try:
-                result = parse_result(self.fetch(entry['id']), entry['id'], entry['region'], self.fetch)
+                result = parse_result(self.fetch(entry['id']), entry['id'], entry['region'], self.fetch, legacy)
                 if result['published'] != entry['published']:
                     raise ValueError('List/detail publication date mismatch')
                 return result

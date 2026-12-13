@@ -84,6 +84,37 @@ class LandTests(unittest.TestCase):
         table = BeautifulSoup('<table><tr><td rowspan="2">A</td><td colspan="2">B</td></tr><tr><td>C</td><td>D</td></tr></table>', 'html.parser').table
         self.assertEqual(grid(table), [['A', 'B', 'B'], ['A', 'C', 'D']])
 
+    def test_legacy_exact_plan_and_unit_normalization(self):
+        from core.chengdu_land import LegacyPlans
+        code = 'WJ04(252/211):2014-021'
+        original = doc('成都市拍卖出让国有建设用地使用权公告',
+            row('宗地编号','净用地面积（平方米）','土地用途及使用年限','拍卖起叫价') +
+            row(code,'58489.92 合 87.7349 亩','城镇混合住宅用地 住宅70年 商业40年','120万元/亩')
+            ).replace('2026-12-09','2014-01-29')
+        result = doc('拍卖会成交结果一览表(2014年02月26日)',
+            row('宗地编号','净用地面积','成交价','竞得人') +
+            row(code,'58489.92平方米，合87.7349亩','120万/亩','公司')
+            ).replace('2026-12-09','2014-02-26')
+        index = LegacyPlans()
+        def parse(html=result):
+            return parse_result(html,'R','成都市',self.fail,index)['rows'][0]
+        self.assertEqual(parse()['status'],'unresolved')
+        index.add({'id':'420','published':'2014-01-29'},original,'7')
+        p = parse()
+        self.assertEqual((p['origin'],p['date'],p['kind'],p['price']),('420','2014-02-26','mixed',['mu',120]))
+        self.assertEqual(parse(result.replace('拍卖','挂牌'))['status'],'unresolved')
+        self.assertEqual(parse(result.replace('58489.92','58400'))['status'],'unresolved')
+        self.assertEqual(parse(result.replace('120万/亩','无人应价'))['status'],'failed')
+        index.changes.append(('2014-02-01',code+'用途变更'))
+        self.assertEqual(parse()['status'],'unresolved')
+        index.changes.clear()
+        index.add({'id':'421','published':'2014-01-29'},original,'7')
+        self.assertEqual(parse()['status'],'unresolved')
+        self.assertEqual(price('楼面地价：8300.00 元/㎡'),['floor',8300])
+        self.assertEqual(price('19.87 (万元/亩)'),['mu',19.87])
+        self.assertEqual(price('18','成交价（万元/亩）'),['mu',18])
+        with self.assertRaises(ValueError):price('11万元/公顷')
+
     def test_company_name_cannot_determine_residential_use(self):
         link = '<div onclick="location.href=\'/sitenew/notice/LandTrade/LandNoticeContent.aspx?id=123\'">拍卖公告</div>'
         result = doc('拍卖会成交结果一览表(2026年12月09日)', row('序号','宗地编号','净用地面积','成交价','竞得人') + row(1,'CD2026-01','1000平方米','380万元/亩','某住宅房地产公司'), link)
