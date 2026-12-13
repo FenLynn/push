@@ -5,8 +5,8 @@
   "authorName": "有思独行",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1797151651919,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49088915293",
+  "fetchedAt": 1797164655440,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49109059176",
   "items": [
     {
       "cover": "https://i0.hdslb.com/bfs/archive/4f4982633b5b6aa8fd172654c9c400d2a9249221.jpg",
@@ -117,22 +117,22 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/2b50fb1020585e15234d4c29dd3c226e67d93663.jpg",
       "kind": "video",
       "id": "BV18W8b65Eob",
       "name": "怎么会不怀念呢！25岁辞职一个人公共交通环游中国",
       "published": 1787484430,
       "ownerUid": "411491748",
-      "exclusive": false,
-      "cover": "https://i2.hdslb.com/bfs/archive/2b50fb1020585e15234d4c29dd3c226e67d93663.jpg"
+      "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/575cea8b9964e9778dc42922d44769d27b107164.jpg",
       "kind": "video",
       "id": "BV16A336FExw",
       "name": "公共交通去新都桥｜塔公，阴差阳错没去成姑弄村，却在新都桥镇感受到了烟火气",
       "published": 1784976161,
       "ownerUid": "411491748",
-      "exclusive": false,
-      "cover": "https://i0.hdslb.com/bfs/archive/575cea8b9964e9778dc42922d44769d27b107164.jpg"
+      "exclusive": false
     }
   ]
 }
