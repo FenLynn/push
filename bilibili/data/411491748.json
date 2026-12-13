@@ -1,13 +1,15 @@
 {
   "schemaVersion": 1,
   "uid": "411491748",
+  "avatar": "https://i0.hdslb.com/bfs/face/2c9daff7511e6ddb521768ee2ac44cc13bd413da.jpg",
   "authorName": "有思独行",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1797121442466,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49045354936",
+  "fetchedAt": 1797151651919,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49088915293",
   "items": [
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/4f4982633b5b6aa8fd172654c9c400d2a9249221.jpg",
       "kind": "video",
       "id": "BV1J3yAzBEUR",
       "name": "唱歌不好听的i人独自去KTV是什么体验？（自存）",
@@ -16,6 +18,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/95f5177b561a3785437ff52ff31deea68023b29d.jpg",
       "kind": "video",
       "id": "BV1DMywzDEji",
       "name": "临行前再逛一逛成都博物馆～",
@@ -24,6 +27,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/7cd8a892bc8fdfd83c51726f73823fa772cf17f8.jpg",
       "kind": "video",
       "id": "BV1qTCizxEzS",
       "name": "时隔七年再逛四川博物院，跟20岁时的感受完全不一样，人果然在不同年纪有不同感受",
@@ -32,6 +36,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/6a6b404e6ff968c2d857eaf2d356e3d1ed4fe965.jpg",
       "kind": "video",
       "id": "BV1MnkUzGEvN",
       "name": "又是一个人搬家，已经记不清这是第几次搬家了。这世界这么大，却没有一个我的家，这世界这么大，哪里都可以是我的家",
@@ -40,6 +45,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/342a14654ad55d499a40d3b0cd54a763a0b7c151.jpg",
       "kind": "video",
       "id": "BV12pkxzrEgY",
       "name": "不止夜市！走进抚琴菜市，捕捉老成都的市井日常，感受烟火中的成都",
@@ -48,6 +54,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i1.hdslb.com/bfs/archive/8dd5ac47ef6b3d61a82fdd0cef321fd0820392ed.jpg",
       "kind": "video",
       "id": "BV1it1szFEg3",
       "name": "离开成都前，来逛一逛一直听说过、却从未去过的东郊记忆",
@@ -56,6 +63,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/0dd22b5c3148698a3c56e6f01c158ec9f914902f.jpg",
       "kind": "video",
       "id": "BV1PU4q6JEvM",
       "name": "周末从成都去汶川老鸦山爬山，人多到怀疑人生！车子能直接开到山上的不宜徒步",
@@ -64,6 +72,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/61411b524709e47c7072bf6c981e0dff169307fc.jpg",
       "kind": "video",
       "id": "BV1qNxF6FEmh",
       "name": "成都周边徒步赏秋（一）｜理县甲尔猛措",
@@ -72,6 +81,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i0.hdslb.com/bfs/archive/48ad465daf3747e957dd0e15466c9426517ce991.jpg",
       "kind": "video",
       "id": "BV1ZsJt6tE4i",
       "name": "原本计划去阿尔沟徒步，结果限流不让进，只能改道去了毕棚沟，没有彩林的毕棚沟还是稍逊一筹",
@@ -80,6 +90,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/dabe2873dec5bc18bbbc8e2f670da67017ccc5a2.jpg",
       "kind": "video",
       "id": "BV1ykp96XEks",
       "name": "顾县｜川东千年古镇、豆腐之乡！恰逢赶场，烟火气十足",
@@ -88,6 +99,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/724ada644bacaf45572a269e78d2c992e9971180.jpg",
       "kind": "video",
       "id": "BV1eTp362EgC",
       "name": "一个人公共交通去武胜、岳池，自家门口反而做攻略失误，还好及时调整，吃到了想念已久的麻哥面",
@@ -96,6 +108,7 @@
       "exclusive": false
     },
     {
+      "cover": "https://i2.hdslb.com/bfs/archive/ee3e48be61f0957e2fe839c0e6feb76275ff086a.jpg",
       "kind": "video",
       "id": "BV1NSaB6KEtD",
       "name": "中秋假期一个人公共交通逛荣县、威远，看大佛、吃豆花",
