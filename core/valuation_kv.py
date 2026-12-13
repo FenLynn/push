@@ -46,6 +46,9 @@ class ValuationArchive:
         self.kv = kv
         self.now = now or dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
         self.year = self.now[:4]
+        if getattr(kv,'finance_remote',False):
+            from core.finance_runtime import LiveView
+            self.kv = LiveView(kv,KEY,self.now)
         self.original = self.read(KEY) or {'version': 1, 'storage': 'kv', 'format': FORMAT,
             'parts': {}, 'objects': {}, 'sources': {}, 'retired': []}
         if self.original.get('format') != FORMAT:

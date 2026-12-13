@@ -34,8 +34,19 @@ def manager(monkeypatch):
         return 2
 
     value.archive = SimpleNamespace(store_dataframe=store)
-    monkeypatch.setattr('sources.finance.manager.db.save_monitor_data', lambda *a, **kw: None)
     return value, state
+
+
+def test_native_kv_observations_never_archive_twice(monkeypatch):
+    from sources.finance.manager import legacy_spec
+    value, state = manager(monkeypatch)
+    assert legacy_spec('bond') is None
+    assert legacy_spec('marketpe') is None
+    assert set(legacy_spec('pig')['metrics']) == {'daily_price'}
+    assert 'bond_10y' not in legacy_spec('marketreview')['metrics']
+    assert 'total_market_cap' in legacy_spec('marketreview')['metrics']
+    assert value.check_update_needed('margin', pd.DataFrame({'date':['2026-12-01'],'sh_close':[3500]}))[0]
+    assert state['calls'] == 0
 
 
 def frame(value=50.2):

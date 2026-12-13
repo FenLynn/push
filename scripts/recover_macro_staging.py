@@ -55,6 +55,8 @@ def main():
     from core.kv_client import CloudflareKVClient
     load_dotenv(Path(__file__).resolve().parents[1] / '.env')
     kv = CloudflareKVClient(timeout_seconds=30, direct=True)
+    if getattr(kv,'finance_remote',False):
+        raise RuntimeError('V1 staging replay disabled: single finance archive is authoritative')
     archive = MacroKVArchive(kv)
     base = f'{kv.API_BASE}/accounts/{kv.account_id}/storage/kv/namespaces/{kv.namespace_id}'
     headers = {'Authorization': f'Bearer {kv.api_token}'}

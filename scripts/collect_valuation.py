@@ -40,15 +40,8 @@ def main():
         from dotenv import load_dotenv
         load_dotenv(Path(__file__).resolve().parents[1] / '.env', override=False)
         from core.kv_client import CloudflareKVClient
-        class ValuationKV(CloudflareKVClient):
-            def delete(self, key):
-                if not key.startswith(PREFIX):
-                    raise ValueError('Only superseded valuation parts can be deleted')
-                from urllib.parse import quote
-                url = f'{self.API_BASE}/accounts/{self.account_id}/storage/kv/namespaces/{self.namespace_id}/values/{quote(key, safe="")}'
-                response = self.transport.delete(url, headers={'Authorization': 'Bearer ' + self.api_token}, timeout=self.timeout_seconds)
-                return {'success': response.status_code in (200, 404)}
-        kv = ValuationKV(timeout_seconds=40, direct=True)
+        args.staging_dir = None  # No shadow history or deletion of retired V1 keys.
+        kv = CloudflareKVClient(timeout_seconds=40, direct=True)
     archive, client, errors = ValuationArchive(kv), ValuationClient(), {}
     if args.staging_dir and archive.restore_staging(args.staging_dir):
         print('Restored verified compact valuation retry staging', flush=True)

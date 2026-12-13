@@ -14,7 +14,10 @@ on:
       - scripts/collect_macro_core.py
       - scripts/backfill_macro_history.py
       - scripts/audit_macro_history.py
-      - scripts/recover_macro_staging.py
+      - core/finance_book.py
+      - core/finance_runtime.py
+      - core/finance_codec.py
+      - tests/test_finance_single.py
       - scripts/repair_macro_remaining.py
       - tests/test_macro_core_kv.py
       - tests/test_market_observations.py
@@ -52,14 +55,10 @@ concurrency:
   group: macro-core-kv-single-writer
   cancel-in-progress: false
 jobs:
-  migration-guard:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo 'V1 writes suspended during single-copy migration. Readers retain the verified archive.'
   collect:
-    if: false
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -78,25 +77,25 @@ jobs:
       - run: python -m unittest discover -s tests -p test_market_native_recovery.py
       - run: python -m unittest discover -s tests -p test_finance_workflow_isolation.py
       - run: python -m unittest discover -s tests -p test_valuation_kv.py
-      - uses: actions/cache/restore@v4
-        id: history-cache
-        with:
-          path: artifacts/macro-history-staging
-          key: macro-history-v2-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: macro-history-v2-
+      - run: python -m unittest discover -s tests -p test_finance_single.py
+      - name: Funding increments under the same market writer lock
+        id: funding
+        continue-on-error: true
+        if: (inputs.source || 'all') == 'all'
+        run: python scripts/collect_funding.py
       - name: Compact native daily valuations and bounded recent increments (KV only)
         id: valuations
         continue-on-error: true
-        run: python scripts/collect_valuation.py --write-budget 100 --daily-write-budget 150 --staging-dir artifacts/macro-history-staging/valuation --report artifacts/valuation-coverage.json
+        run: python scripts/collect_valuation.py --write-budget 100 --daily-write-budget 150 --report artifacts/valuation-coverage.json
       - name: Restore complete hog weekly history first (KV only)
         id: pig
         continue-on-error: true
-        if: inputs.source != 'valuation'
+        if: inputs.backfill && inputs.source != 'valuation'
         run: python scripts/collect_macro_core.py --source pig --backfill --report artifacts/macro-pig-history.json
       - name: Repair verified forex history and first OMO release (KV only)
         id: remaining
         continue-on-error: true
-        if: inputs.source != 'valuation'
+        if: inputs.backfill && inputs.source != 'valuation'
         run: python scripts/repair_macro_remaining.py --publish --report artifacts/macro-remaining-repair.json
       - name: Recover native market frequencies without expanding monthly averages
         id: native
@@ -106,18 +105,8 @@ jobs:
       - name: Scan public histories once and resume a bounded publication batch
         id: history
         continue-on-error: true
-        if: inputs.source != 'valuation'
+        if: inputs.backfill && inputs.source != 'valuation'
         run: python scripts/backfill_macro_history.py --scan --publish --budget 2000 --report artifacts/macro-history-resume.json
-      - uses: actions/cache/save@v4
-        if: always()
-        with:
-          path: artifacts/macro-history-staging
-          key: macro-history-v2-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Resume verified historical staging before new collection (KV only)
-        id: staging
-        continue-on-error: true
-        if: inputs.source != 'valuation'
-        run: python scripts/recover_macro_staging.py --group materialprices --publish --report artifacts/market-staging-recovery.json
       - name: Incrementally collect official releases (KV only, no D1)
         id: official
         continue-on-error: true
@@ -144,7 +133,7 @@ jobs:
           !cancelled() &&
           (steps.valuations.outcome == 'failure' || steps.pig.outcome == 'failure' ||
            steps.remaining.outcome == 'failure' || steps.native.outcome == 'failure' ||
-           steps.history.outcome == 'failure' || steps.staging.outcome == 'failure' ||
+           steps.history.outcome == 'failure' || steps.funding.outcome == 'failure' ||
            steps.official.outcome == 'failure')
         run: |
           echo '::error::One or more collectors failed; healthy sources still ran and coverage reports were uploaded. See the failed source step and retained-data report.'

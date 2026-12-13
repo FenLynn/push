@@ -55,6 +55,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   collect:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     # Full NBS history includes 190 public releases; ordinary evening runs remain short.
     timeout-minutes: ${{ inputs.source == 'prices' && inputs.history && 45 || 25 }}

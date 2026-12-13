@@ -180,6 +180,9 @@ class MarketNativeClient(LongMarketHistoryClient):
                 'points': [checked[date] for date in sorted(checked)]}
 
     def source_release(self, group, url, payload, records, source):
+        if hasattr(getattr(self.archive, 'kv', None), 'book'):
+            # Live evidence is the record digest + source contract, never a raw replay.
+            payload = {'source': url, 'schema': SCHEMA}
         return release(group, url, json.dumps(payload, ensure_ascii=False, separators=(',', ':')),
                        records, source, schema=SCHEMA)
 

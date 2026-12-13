@@ -8,6 +8,15 @@ import requests
 
 class CloudflareKVClient:
     """Lightweight Cloudflare Workers KV REST client."""
+    finance_remote = True
+
+    @staticmethod
+    def check_writable(key):
+        if key.startswith(('macro:core:v1:', 'estate:core:v1:', 'estate:chengdu-land:v1:',
+                           'valuation:history:v1:', 'valuation:write-budget:v1',
+                           'dashboard:macro-core:v1','dashboard:estate-core:v1',
+                           'dashboard:valuation:v1','dashboard:funding:v1')):
+            raise ValueError('Frozen financial history is read-only')
 
     API_BASE = "https://api.cloudflare.com/client/v4"
 
@@ -26,6 +35,7 @@ class CloudflareKVClient:
             self.logger.warning('Cloudflare KV credentials incomplete. Snapshot export will be skipped.')
 
     def put(self, key, value):
+        self.check_writable(key)
         if not self.enabled:
             return {'success': False, 'error': 'KV client disabled (missing credentials)'}
 
@@ -108,6 +118,8 @@ class CloudflareKVClient:
         """
         if not self.enabled:
             return {'success': False, 'error': 'KV client disabled'}
+        for key, _ in items:
+            self.check_writable(key)
         body = json.dumps([{'key': key, 'value': value} for key, value in items], ensure_ascii=False).encode('utf-8')
         if not items or len(items) > 100 or len(body) > 20 * 1024 * 1024:
             return {'success': False, 'error': 'KV staging batch outside local bounds'}

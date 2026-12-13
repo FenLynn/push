@@ -3,9 +3,28 @@ import json
 import os
 import logging
 import hashlib
-from core.db import db
 from core.data_archive import DataArchive
 from .archive_catalog import ARCHIVE_CATALOG
+
+# Same IDs already served by the native KV routes. Keep unrelated metrics
+# (notably daily pig price and industry performance) on their existing path.
+KV_METRICS = {
+    'shibor': {'on','3m','1y'}, 'bond': {'y10','y2','spread'},
+    'forex': {'usd','eur','gbp','jpy'}, 'crossborder': {'cn_10y','us_10y','spread'},
+    'margin': {'margin_balance','margin_buy','sh_close'}, 'marketpe': {'pe','sh_close'},
+    'commodity': {'close'}, 'sox': {'close'}, 'sugar': {'price','spot_price'},
+    'commodityindex': {'index'}, 'energyindex': {'index'},
+    'pig': {'index','futures_price','transaction_price'},
+    'marketreview': {'csi300_close','weighted_pe','median_pe','bond_10y','equity_yield_spread'},
+}
+
+
+def legacy_spec(name):
+    spec = ARCHIVE_CATALOG.get(name)
+    if not spec or name not in KV_METRICS:
+        return spec
+    metrics = {key:m for key,m in spec['metrics'].items() if key.lower() not in KV_METRICS[name]}
+    return dict(spec,metrics=metrics) if metrics else None
 
 class DataManager:
     def __init__(self):
@@ -94,36 +113,17 @@ class DataManager:
             expected_path = f"/finance/{name}/latest.png"
             cache_hit = cached_date == latest_date and expected_path in cached_url
 
-        archive_spec = ARCHIVE_CATALOG.get(name)
+        archive_spec = legacy_spec(name)
         archive_changed = False
-        if self.archive and archive_spec:
+        if self.archive and archive_spec and any(k in df.columns for k in archive_spec['metrics']):
             archive_changed = self._archive_with_checkpoint(name, df, archive_spec, latest_date, force)
 
         if cache_hit and not force and not archive_changed:
             self.logger.debug(f"{name} chart skipped (Cached: {latest_date}); archive checked separately")
             return False, cached_url
 
-        # 1. Save to DB (Full Replace for Macro Data to ensure consistency)
-        name_map = {
-            '股债利差': 'erp',
-            '两融杠杆率': 'leverage',
-            '巴菲特指标': 'buffett',
-            '流动性画像': 'liquidity',
-            '克强指数': 'keqiang',
-            '进出口贸易': 'trade'
-        }
-        ascii_name = name_map.get(name, name)
-        table_name = f"finance_{ascii_name}"
-        try:
-            # 标准化日期 columns
-            if 'date' not in df.columns and '日期' in df.columns:
-                df['date'] = df['日期']
-            
-            # Save
-            db.save_monitor_data(df, table_name, if_exists='replace')
-        except Exception as e:
-            self.logger.error(f"DB Save error: {e}")
-
+        # Charts already share the in-process frame; never persist another
+        # full finance_* table as a side effect of rendering a report.
         return True, latest_date
 
     def _archive_with_checkpoint(self, name, frame, spec, latest_date, force):

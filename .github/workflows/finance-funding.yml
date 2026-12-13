@@ -14,16 +14,12 @@ on:
         default: false
   workflow_call:
 jobs:
-  migration-guard:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo 'V1 funding snapshot frozen while preparing the KV-only incremental writer.'
   collect:
-    if: false
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     concurrency:
-      group: finance-funding-archive
+      group: macro-core-kv-single-writer
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -35,12 +31,12 @@ jobs:
           env_text: ${{ secrets.PUSH_ENV_FILE }}
       - run: pip install requests==2.32.5 pandas==2.2.3 python-dotenv==1.1.1
       - run: python -m unittest discover -s tests -p test_funding.py
-      - name: Update daily archive and KV snapshot
+      - name: Update only changed exchange observations (KV)
         env:
           BACKFILL: ${{ inputs.backfill && 'true' || 'false' }}
         run: |
           if [ "$BACKFILL" = "true" ]; then
-            python scripts/collect_funding.py --budget 80 --rounds 10
+            python scripts/collect_funding.py --budget 80
           else
             python scripts/collect_funding.py
           fi

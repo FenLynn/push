@@ -66,6 +66,9 @@ class MacroKVArchive:
         if not kv.enabled:
             raise RuntimeError('KV credentials are required; no database fallback')
         self.kv, self.now = kv, now or utc_now()
+        if getattr(kv,'finance_remote',False):
+            from core.finance_runtime import LiveView
+            self.kv = LiveView(kv,self.key,self.now)
         self.original = self.read(self.key) or {'version': 1, 'storage': 'kv', 'parts': {}, 'series': [], 'documents': {}, 'sources': {}}
         if self.original.get('version') != 1:
             raise ValueError('Unsupported macro KV manifest; refusing overwrite')
@@ -129,10 +132,21 @@ class MacroKVArchive:
                 raise ValueError('Duplicate observations in one release')
             seen.add(identity)
             sid = f"{self.domain}.kvcore.{group}.{record['metric']}"
+            if hasattr(self.kv, 'book'):
+                from core.finance_codec import ALIAS, PE
+                if sid in ALIAS or sid in PE:
+                    continue
+                if group=='margin' and date in self.kv.book.rows.get('finance.fundflow.all.'+record['metric'],{}):
+                    continue
             prepared.append((record, date, sid))
-        doc_id = digest({'url': release['url'], **({'group': group} if self.domain != 'finance' else {})})[:24]
+        if not prepared:
+            return
+        doc_id = self.document_id(release)
         # Parser schema changes also create an auditable new version.
-        fingerprint = digest({k: release.get(k) for k in ('group', 'url', 'publishedAt', 'publishedDate', 'text', 'records', 'schema')})
+        fields = ('group','url','publishedAt','publishedDate','records','schema')
+        if not hasattr(self.kv,'book'):
+            fields += ('text',)
+        fingerprint = digest({k: release.get(k) for k in fields})
         prior_doc = self.manifest['documents'].get(doc_id)
         if prior_doc and prior_doc['hash'] == fingerprint:
             if all(date in self.shard(group, date[:4])['series'].get(sid, {}).get('points', {})
@@ -154,7 +168,11 @@ class MacroKVArchive:
         # A source may revert A -> B -> A. A version ordinal prevents overwriting
         # the first A document (and prevents a cyclic previousVersion chain).
         key = f'{self.prefix}:release:{doc_id}:v{version_number}:{fingerprint}'
-        staged = self.read(key)
+        if hasattr(self.kv, 'book'):
+            key = 'evidence:sha256:' + fingerprint
+            staged = None
+        else:
+            staged = self.read(key)
         if staged and (staged.get('hash') != fingerprint or staged.get('group') != group):
             raise ValueError('Immutable staged release identity mismatch')
         first_seen = prior_doc['firstSeenAt'] if prior_doc else staged.get('firstSeenAt', self.now) if staged else self.now
@@ -163,7 +181,7 @@ class MacroKVArchive:
                     'previousVersion': prior_doc.get('key') if prior_doc else None,
                     'vintageOrigin': 'first-seen-not-guaranteed-original-release'}
         # Keep the exact parsed body and source URL; never invent historic release times.
-        if not staged:
+        if not staged and not hasattr(self.kv,'book'):
             self.pending[key] = document
         self.manifest['documents'][doc_id] = {'key': key, 'hash': fingerprint, 'group': group, 'url': release['url'],
             'firstSeenAt': first_seen, 'publishedDate': release.get('publishedDate'), 'publishedAt': release.get('publishedAt'),
@@ -186,6 +204,10 @@ class MacroKVArchive:
                     point[field] = record[field]
             if old:
                 revisions = old.get('revisions', [])
+                if hasattr(self.kv,'book'):
+                    from core.finance_runtime import same
+                    if same({k:v for k,v in old.items() if k!='revisions'},point):
+                        continue
                 if old['value'] != value or old.get('schema') != point['schema']:
                     point['revisions'] = revisions + [{k: v for k, v in old.items() if k != 'revisions'}]
                 elif old.get('sourceUrl') == point['sourceUrl'] and old.get('releaseKey') == key:
@@ -196,6 +218,10 @@ class MacroKVArchive:
             self.changed += 1
         self.versions += 1
         self.releases.append(copy.deepcopy(release))
+
+    def document_id(self, release):
+        scoped = self.domain != 'finance' or (hasattr(self.kv,'book') and release['schema']=='market-native-recovery-v1')
+        return digest({'url':release['url'], **({'group':release['group']} if scoped else {})})[:24]
 
     def source_status(self, source, error=None):
         previous = self.manifest['sources'].get(source, {})
@@ -242,7 +268,7 @@ class MacroKVArchive:
         self.shards, self.pending, self.releases, self.status_updates = {}, {}, [], {}
         self.changed, self.versions = 0, 0
         for release in releases:
-            doc_id = digest({'url': release['url'], **({'group': release['group']} if self.domain != 'finance' else {})})[:24]
+            doc_id = self.document_id(release)
             prior = current.get('documents', {}).get(doc_id)
             incoming_date = release.get('publishedAt') or release.get('publishedDate') or ''
             prior_date = (prior.get('publishedAt') or prior.get('publishedDate') or '') if prior else ''

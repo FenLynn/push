@@ -66,7 +66,7 @@ def load_notices(archive):
 
 def refresh_base(archive, notices, updates):
     """A queued job may have read the preceding writer's parent generation."""
-    fresh = LandArchive(archive.kv)
+    fresh = LandArchive(getattr(archive.kv,'remote',archive.kv))
     if fresh.original != archive.original:
         if fresh.original.get('generation', 0) <= archive.original.get('generation', 0):
             raise RuntimeError('Older or divergent KV manifest before land staging')

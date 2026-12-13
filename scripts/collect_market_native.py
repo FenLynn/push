@@ -48,6 +48,8 @@ def main():
     client.existing_commodity_rollup = any(r['id'] == 'finance.kvcore.commodity.close_monthly_archive' for r in archive.original['series'])
     report = {'mode': 'dry-run' if args.dry_run else 'kv-only', 'sources': {}}
     for source in SOURCES if args.source == 'all' else [args.source]:
+        if source=='marketpe' and hasattr(archive.kv,'book'):
+            continue  # Monthly PE and SH close already have canonical owners.
         try:
             count = 0
             for release in client.collect(source):
