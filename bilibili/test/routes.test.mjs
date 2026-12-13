@@ -38,6 +38,11 @@ test('gRPC details preserve verified owner and publication time', () => {
   const owner = Buffer.concat([numberField(1, UID), bytesField(2, '新雨_Paul')])
   const arc = Buffer.concat([numberField(1, 117726194439478n), bytesField(7, video.title), numberField(8, video.ctime), bytesField(22, owner)])
   const parsed = parseVideoDetails(Buffer.concat([bytesField(1, arc), bytesField(14, video.bvid)]))
+  const post = Buffer.concat([bytesField(6, 'http://i0.hdslb.com/bfs/archive/v.jpg'),
+    bytesField(22, Buffer.concat([owner, bytesField(3, 'http://i1.hdslb.com/bfs/face/u.png')]))])
+  const withImages = parseVideoDetails(bytesField(1, post))
+  assert.equal(withImages.data.pic, 'https://i0.hdslb.com/bfs/archive/v.jpg')
+  assert.equal(withImages.data.owner.face, 'https://i1.hdslb.com/bfs/face/u.png')
   assert.equal(parsed.data.owner.mid, UID)
   assert.equal(parsed.data.pubdate, video.ctime)
   assert.equal(parsed.data.bvid, video.bvid)
@@ -74,10 +79,12 @@ test('route comparison attempts each protocol once and never adds credentials', 
 })
 test('gRPC uses real video-detail dates to sort pinned and ordinary uploads', async () => {
   const ordinary = 'BV1upsA6HEwR'
-  const result = await runRoutes(async () => { throw Error('Web endpoint must not be called') }, async () => [{id:video.bvid,name:'Pinned',ownerUid:UID,pinned:true},{id:ordinary,name:'New ordinary',ownerUid:UID,pinned:false}], 'grpc', async id => ({code:0,data:{bvid:id,pubdate:video.ctime+(id===ordinary?1000:0),title:id,owner:{mid:UID,name:'Verified public name'}}}))
+  const result = await runRoutes(async () => { throw Error('Web endpoint must not be called') }, async () => [{id:video.bvid,name:'Pinned',ownerUid:UID,pinned:true},{id:ordinary,name:'New ordinary',ownerUid:UID,pinned:false}], 'grpc', async id => ({code:0,data:{bvid:id,pubdate:video.ctime+(id===ordinary?1000:0),title:id,pic:'https://i0.hdslb.com/bfs/archive/'+id+'.webp',owner:{mid:UID,name:'Verified public name',face:'https://i1.hdslb.com/bfs/face/u.png'}}}))
   assert.equal(result.passed, true)
   assert.equal(result.routes[0].items[0].id, ordinary)
   assert.equal(result.routes[0].ownerVerification.name, 'Verified public name')
+  assert.equal(result.routes[0].ownerVerification.avatar, 'https://i1.hdslb.com/bfs/face/u.png')
+  assert.equal(result.routes[0].items[0].cover, 'https://i0.hdslb.com/bfs/archive/'+ordinary+'.webp')
 })
 test('gRPC refuses a foreign detail owner even if the dynamic card matches', async () => {
   const result = await runRoutes(async () => { throw Error('Web endpoint must not be called') }, async () => [{id:video.bvid,name:'Video',ownerUid:UID}], 'grpc', async id => ({code:0,data:{bvid:id,pubdate:video.ctime,owner:{mid:'123'}}}))

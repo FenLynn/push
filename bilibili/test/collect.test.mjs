@@ -22,3 +22,22 @@ test('collection metadata cannot erase a known exclusive label',()=>{
   const titled={...result,routes:[{...result.routes[0],items:[{...item,name:'【直播回放】充电专属直播'}]}]}
   assert.equal(buildSnapshot(titled,null,now).items[0].exclusive,true)
 })
+test('only verified CDN links survive merging; missing images do not erase earlier ones', () => {
+  const avatar = 'https://i1.hdslb.com/bfs/face/user.png', cover = 'https://i0.hdslb.com/bfs/archive/vid.jpg'
+  const withImages = (face, pic) => ({ ...result, routes: [{ ...result.routes[0],
+    ownerVerification: { uid: UID, avatar: face }, items: [{ ...item, cover: pic }] }] })
+  const previous = buildSnapshot(withImages(avatar, cover), null, now)
+  const retained = buildSnapshot(result, previous, now)
+  assert.equal(retained.avatar, avatar)
+  assert.equal(retained.items.length, 1)
+  assert.equal(retained.items[0].cover, cover)
+  assert.equal(buildSnapshot(result, { ...previous, uid: '123' }, now).avatar, undefined)
+  for (const bad of [cover + '?token=abc', cover.replace('.com', '.com.example'), 'data:image/jpeg;base64,AAAA', 'https://i1.hdslb.com/bfs/../test.png']) {
+    const next = buildSnapshot(withImages(bad, bad), null, now)
+    assert.equal(next.avatar, undefined)
+    assert.equal(next.items[0].cover, undefined)
+  }
+  const updated = buildSnapshot(withImages(avatar, cover.replace('vid','new')), retained, now)
+  assert.equal(updated.items.length, 1)
+  assert.equal(updated.items[0].cover, cover.replace('vid','new'))
+})

@@ -98,6 +98,7 @@ export async function runRoutes(fetcher = fetch, grpcFetcher = fetchDynamics, ro
           if (!Number.isSafeInteger(detail.data.pubdate) || detail.data.pubdate <= 0 || detail.data.pubdate * 1000 > Date.now() + 300000) throw Error('Invalid gRPC video publication time')
           item.published = detail.data.pubdate
           item.name = detail.data.title || item.name
+          if (detail.data.pic) item.cover = detail.data.pic
           details.set(item.id, Promise.resolve(detail))
           verified.push(item)
           for(const related of (detail.data.collection||[]).slice(-10).reverse()){
@@ -117,6 +118,7 @@ export async function runRoutes(fetcher = fetch, grpcFetcher = fetchDynamics, ro
       const published = latest.published ?? detail.data?.pubdate
       if (!Number.isSafeInteger(published) || published<=0 || uid===UID&&published < 1796359764 || published * 1000 > Date.now() + 300000) throw Error('Latest date could not be confirmed')
       route.ownerVerification = verifyOwner(detail, { id: latest.id, published },uid)
+      if (detail.data.owner.face) route.ownerVerification.avatar = detail.data.owner.face
       route.passed = true
     } catch (error) { route.error = error.message }
   }

@@ -197,10 +197,17 @@ export async function fetchDynamics(uid, diagnostics, { onPayload, maxPages = 8,
   return items
 }
 
+// Keep only public, unsigned image paths. Never put binary data or signed links in a snapshot.
+export function publicImage(value) {
+  if (typeof value !== 'string' || value.length > 240 ||
+      !/^https?:\/\/i\d{1,2}\.hdslb\.com\/bfs\/(?:[\w-]+\/)+[\w-]+\.(?:jpe?g|png|webp)$/i.test(value)) return ''
+  return value.replace(/^http:/i, 'https:')
+}
+
 export function parseVideoDetails(payload) {
   const response = decodeFields(payload), arc = message(response, 1), author = message(arc, 22)
   const aid = first(arc, 1)
-  const owner = { mid: String(first(author, 1) || ''), name: text(author, 2) }, collection=[]
+  const owner = { mid: String(first(author, 1) || ''), name: text(author, 2), face: publicImage(text(author, 3)) }, collection=[]
   for(const rawSection of message(response,24).get(5)||[]){
     for(const rawEpisode of decodeFields(rawSection).get(4)||[]){
       const episode=decodeFields(rawEpisode),episodeOwner=message(episode,10),episodeAid=first(episode,2)
@@ -209,7 +216,7 @@ export function parseVideoDetails(payload) {
       if(/^BV[0-9A-Za-z]{10}$/.test(id))collection.push({id,name:text(episode,4),ownerUid:owner.mid,exclusive:first(episode,13)===1n||first(episode,14)===1n})
     }
   }
-  return { code: 0, data: { bvid: text(response, 14) || (aid ? aidToBvid(aid) : ''), aid: String(aid || ''), title: text(arc, 7), pubdate: Number(first(arc, 8) || 0n), owner, collection } }
+  return { code: 0, data: { bvid: text(response, 14) || (aid ? aidToBvid(aid) : ''), aid: String(aid || ''), pic: publicImage(text(arc, 6)), title: text(arc, 7), pubdate: Number(first(arc, 8) || 0n), owner, collection } }
 }
 
 export async function fetchVideoDetails(id, diagnostics) {
