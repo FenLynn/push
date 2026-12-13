@@ -68,6 +68,9 @@ class LandTests(unittest.TestCase):
         self.assertEqual(notice_id('LandNoticeContent.aspx?id=ABCD'), 'ABCD')
         self.assertEqual(parcel_code(' SLG-（07）-2026-017 '), 'SLG-(07)-2026-017')
         self.assertEqual(parcel_code('510129009002GB08003(BZD)'), '510129009002GB08003(BZD)')
+        for code in ('[2017]-19','新地挂[2017]-18号','CGZ14-48','XGY-1711'):
+            self.assertEqual(parcel_code(code),code)
+        self.assertIsNone(parcel_code('1号地块:510124008011GB0004 2号地块:510124008011GB0005'))
         self.assertEqual(classify_use('二类城镇住宅用地70年'), 'residential')
         self.assertEqual(classify_use('住宅兼容商业'), 'mixed')
         self.assertEqual(classify_use('商业用地40年'), 'other')

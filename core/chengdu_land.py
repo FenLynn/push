@@ -62,7 +62,7 @@ def parcel_code(text):
     code = compact(text).upper()
     code = re.sub(r'\(([A-Z]\d+(?:-\d+)?)号地块\)$', r'(\1)', code)
     return code if ((re.search(r'(?:19|20)\d{2}', code) and re.search(r'[A-Z]', code)) or
-        re.fullmatch(r'\d{12}GB\d{5}(?:\(BZD\)|BZD)?', code)) and len(code) < 100 else None
+        re.fullmatch(r'\d{12}GB\d{5}(?:\(BZD\)|BZD)?|(?:CGZ\d{2}|XGY)-\d{1,5}|(?:新地挂)?\[20\d\d\]-\d+号?', code)) and len(code) < 100 else None
 
 
 def hash_data(value):
