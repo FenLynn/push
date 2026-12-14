@@ -5,9 +5,18 @@
   "authorName": "有思独行",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1797164655440,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49109059176",
+  "fetchedAt": 1797251062382,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49285344238",
   "items": [
+    {
+      "cover": "https://i2.hdslb.com/bfs/archive/50a99d72da0ba29014692c3aff17bd37232cb040.jpg",
+      "kind": "video",
+      "id": "BV1DmCDzsESs",
+      "name": "私心推荐｜我心中成都最好吃的米线&狼牙土豆",
+      "published": 1797219162,
+      "ownerUid": "411491748",
+      "exclusive": false
+    },
     {
       "cover": "https://i0.hdslb.com/bfs/archive/4f4982633b5b6aa8fd172654c9c400d2a9249221.jpg",
       "kind": "video",
