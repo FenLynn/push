@@ -19,6 +19,44 @@ PUBLIC_PAGE = BASE + '/fplc_daas_portal/#/todayDeal'
 BACKUP_PAGE = 'https://www.cdgoufang.com/'
 CST = dt.timezone(dt.timedelta(hours=8))
 RELAY_BASE = 'https://derp.660415.xyz:63542'
+CITY_METRICS = {'newhome_count': '套', 'newhome_area': '平方米',
+                'secondhand_count': '套', 'secondhand_area': '平方米'}
+
+
+def gap_target(slot, now=None):
+    """Only scheduled full-finance runs can cover a missed observation."""
+    if not slot:
+        return None
+    try:
+        planned = dt.datetime.fromisoformat(slot.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if not planned.tzinfo:
+        return None
+    planned = planned.astimezone(CST)
+    now = (now or dt.datetime.now(CST)).astimezone(CST)
+    delay = now - planned
+    if not dt.timedelta(0) <= delay < dt.timedelta(minutes=75):
+        return None
+    offset = {dt.time(7): 1, dt.time(12, 30): 1, dt.time(20): 0}.get(planned.time())
+    if offset is None:
+        return None
+    return (planned.date() - dt.timedelta(days=offset)).isoformat()
+
+
+def has_citywide_day(archive, day):
+    """Use actual points, never a receipt or latest date. A real zero counts."""
+    group = 'estate_chengdu_transactions'
+    if group + ':' + day[:4] not in archive.original['parts']:
+        return False
+    series = archive.shard(group, day[:4])['series']
+    for metric, unit in CITY_METRICS.items():
+        row = series.get('estate.kvcore.' + group + '.' + metric, {})
+        point = row.get('points', {}).get(day, {})
+        if (row.get('frequency') != 'daily' or row.get('unit') != unit
+                or point.get('date') != day or point.get('value') is None):
+            return False
+    return True
 
 
 def chengdu_relay_config():

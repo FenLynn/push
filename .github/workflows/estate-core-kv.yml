@@ -51,9 +51,13 @@ on:
   workflow_call:
     inputs:
       skip_chengdu:
-        description: Keep shared finance runs national-only; Chengdu has two evening checks
+        description: Skip ordinary Chengdu collection; evening checks remain independent
         type: boolean
         default: false
+      chengdu_gap_slot:
+        description: Existing full-finance dispatch timestamp; only check a missing day
+        type: string
+        default: ''
 concurrency:
   group: estate-core-kv-single-writer
   cancel-in-progress: false
@@ -94,11 +98,12 @@ jobs:
         id: guards
         if: steps.nightly.outputs.needed == 'true' && github.event_name == 'workflow_dispatch' && (inputs.verify_relay || inputs.recovery_date || inputs.nightly_slot)
         run: python scripts/verify_chengdu_relay.py --guards-only
-      - name: Official releases to immutable KV shards (no database)
+      - name: Official releases and optional Chengdu gap check in one KV publication
         if: steps.nightly.outputs.needed == 'true'
         env:
           HISTORY: ${{ inputs.history && '--history' || '' }}
           CHENGDU_RECOVERY_DATE: ${{ inputs.recovery_date || '' }}
+          CHENGDU_GAP_SLOT: ${{ inputs.skip_chengdu && inputs.chengdu_gap_slot || '' }}
           SOURCE: ${{ (inputs.nightly_slot || inputs.verify_relay || inputs.recovery_date) && 'chengdu' || inputs.source || 'all' }}
           VERIFY_KV: ${{ (inputs.nightly_slot || inputs.verify_relay || inputs.recovery_date) && 'true' || 'false' }}
           SKIP_CHENGDU: ${{ inputs.skip_chengdu && '--skip-chengdu' || '' }}

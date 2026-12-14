@@ -21,12 +21,13 @@ on:
 
 jobs:
   estate-core-kv:
-    # National estate sources retain their timing. Chengdu runs only twice in
-    # the evening through its own pure-KV schedule, not these daytime calls.
+    # National collection stays independent. Scheduled calls may additionally
+    # fill one missing Chengdu date under the same estate KV writer lock.
     if: github.event_name != 'push' && inputs.indicators == ''
     uses: ./.github/workflows/estate-core-kv.yml
     with:
       skip_chengdu: true
+      chengdu_gap_slot: ${{ inputs.schedule_slot || '' }}
     secrets: inherit
   macro-core-kv:
     # Reuse the existing 07:00 / 12:30 / 20:00 full-finance dispatches.

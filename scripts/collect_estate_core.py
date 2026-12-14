@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.macro_core_kv import MemoryKV
 from core.estate_core_sources import EstateKVArchive, EstateClient, parse_prices, parse_activity
+from core.chengdu_public import CITY_METRICS, chengdu_relay_config, gap_target, has_citywide_day
 
 STATUS_GROUPS = {'nbs': ['realestate', 'estate_chengdu_price', 'estate_xian_price', 'estate_sales', 'estate_supply', 'estate_funding'],
                  'prices': ['realestate', 'estate_chengdu_price', 'estate_xian_price'],
@@ -19,6 +20,26 @@ def collection_exit_code(report, manifest):
     available = {row['group'] for row in manifest['series'] if row.get('latest')}
     return int(any(info['error'] and (source in ('chengdu', 'prices') or any(group not in available for group in STATUS_GROUPS[source]))
                    for source, info in report['sources'].items()))
+
+
+def check_gap_release(archive, releases, target):
+    """Do not stage a partial day or mix an old official point with a republication."""
+    batch = list(releases)
+    if len(batch) != 1 or batch[0]['group'] != 'estate_chengdu_transactions':
+        raise ValueError('Expected one dated Chengdu release')
+    release = batch[0]
+    records = release['records']
+    if not CITY_METRICS.keys() <= {r['metric'] for r in records} or any(r['date'] != target for r in records):
+        raise ValueError('Incomplete Chengdu gap or inconsistent date')
+    group = release['group']
+    if group + ':' + target[:4] in archive.original['parts']:
+        rows = archive.shard(group, target[:4])['series']
+        for record in records:
+            sid = 'estate.kvcore.' + group + '.' + record['metric']
+            prior = rows.get(sid, {}).get('points', {}).get(target)
+            if not archive.should_replace(prior, record, release):
+                raise ValueError('Existing Chengdu observation has higher priority')
+    return batch
 
 
 def main():
@@ -51,12 +72,30 @@ def main():
     sources = ['nbs', 'land', 'credit', 'chengdu'] if args.source == 'all' else [args.source]
     if args.skip_chengdu:
         sources.remove('chengdu')
+    gap = None
+    if args.skip_chengdu and not (args.history or args.dry_run or args.verified_index):
+        target = gap_target(os.getenv('CHENGDU_GAP_SLOT'))
+        if target:
+            if has_citywide_day(archive, target):
+                print(f'Chengdu {target}: already archived; no extra source request.', flush=True)
+            elif chengdu_relay_config() is None:
+                print('::warning title=Chengdu gap::Relay not configured; no direct request.')
+            else:
+                gap = target
+                client.recovery_date = gap
+                report['expectedDate'] = gap
+                sources.insert(0, 'chengdu')
     status_groups = STATUS_GROUPS
     for source in sources:
         count, error, channels = 0, None, None
+        checking_gap = bool(gap and source == 'chengdu')
+        staging = False
         history = args.history or not any(s['group'] in status_groups[source] for s in archive.original['series'])
         try:
             releases = client.collect(source, history)
+            if checking_gap:
+                releases = check_gap_release(archive, releases, gap)
+                staging = True
             price_batch = []
             if args.verified_index and source == 'nbs':
                 index = json.loads(Path(args.verified_index).read_text(encoding='utf-8'))['manifest']['documents']
@@ -84,8 +123,17 @@ def main():
             if not count and not (args.verified_index and source == 'nbs'):
                 raise ValueError('No accepted official releases')
         except Exception as exc:
+            if checking_gap and staging:
+                raise  # Storage/validation failures are not missing upstream observations.
             error = (type(exc).__name__ + ': ' + str(exc)[-145:])[:180]
             channels = getattr(exc, 'channels', None)
+        if checking_gap and error:
+            # Do not replace the last verified source status or fail national
+            # collection when an optional check has no dated observation.
+            report['chengduGap'] = {'date': gap, 'status': 'missing', 'error': error, 'channels': channels}
+            print(json.dumps(report['chengduGap'], ensure_ascii=False), flush=True)
+            print(f'::warning title=Chengdu gap::{gap} remains missing; no substitute stored.')
+            continue
         for group in status_groups[source]:
             archive.source_status(group, error)
         report['sources'][source] = {'releases': count, 'status': 'retained' if error else 'ok', 'error': error}
@@ -105,9 +153,17 @@ def main():
     # A failed one-off lookup must not change even the current source health.
     if recovery and report['sources']['chengdu']['error']:
         return 1
+    if gap and 'chengdu' in report['sources']:
+        from scripts.verify_chengdu_relay import published_observations, verify_kv
+        records, verified_day = published_observations({'report': report, 'shards': archive.shards})
     # Publish source health even on first-run empty sources; no empty successful observations.
     report.update(archive.publish())
-    report['degraded'] = any(info['error'] for info in report['sources'].values())
+    if gap and 'chengdu' in report['sources']:
+        verify_kv(kv, records, verified_day)
+        report['chengduGap'] = {'date': verified_day, 'status': 'verified', 'quality': records[0]['quality']}
+        print(f'Chengdu {verified_day}: recovered and verified in KV.', flush=True)
+    report['degraded'] = (report.get('chengduGap', {}).get('status') == 'missing'
+                          or any(info['error'] for info in report['sources'].values()))
     report['coverage'] = []
     for meta in archive.manifest['series']:
         points = []

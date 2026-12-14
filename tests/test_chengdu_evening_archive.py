@@ -1,15 +1,17 @@
 import copy
+import datetime as dt
 import io
 import json
+import os
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
 import yaml
-from core.chengdu_public import parse_chengdu, PUBLIC_PAGE
+from core.chengdu_public import CST, gap_target, has_citywide_day, parse_chengdu, PUBLIC_PAGE
 from core.estate_core_sources import EstateKVArchive
 from core.macro_core_kv import MemoryKV
-from scripts.collect_estate_core import main
+from scripts.collect_estate_core import check_gap_release, main
 
 
 def release(date='2024-10-02', count=170, area=20392.94, status='intraday'):
@@ -45,6 +47,94 @@ class EveningArchiveTests(unittest.TestCase):
         self.assertIn('inputs.nightly_slot', receipt['if'])
         finance = yaml.safe_load((root / '.github/workflows/finance.yml').read_text(encoding='utf-8'))
         self.assertTrue(finance['jobs']['estate-core-kv']['with']['skip_chengdu'])
+        self.assertIn('inputs.schedule_slot', finance['jobs']['estate-core-kv']['with']['chengdu_gap_slot'])
+        self.assertIn('inputs.chengdu_gap_slot', writer['env']['CHENGDU_GAP_SLOT'])
+
+    def test_gap_targets_use_beijing_slot_not_machine_date(self):
+        for slot, day in [('2026-12-14T12:00:00.000Z','2026-12-14'),
+                          ('2026-12-14T23:00:00.000Z','2026-12-14'),
+                          ('2026-12-15T04:30:00Z','2026-12-14'),
+                          ('2026-01-01T07:00:00+08:00','2025-12-31')]:
+            now = dt.datetime.fromisoformat(slot.replace('Z','+00:00'))
+            self.assertEqual(gap_target(slot, now + dt.timedelta(minutes=5)), day)
+            self.assertIsNone(gap_target(slot, now - dt.timedelta(minutes=1)))
+            self.assertIsNone(gap_target(slot, now + dt.timedelta(minutes=75)))
+        now = dt.datetime(2026,12,15,10,tzinfo=CST)
+        for slot in ('', 'manual', '2026-12-15T10:00:00', '2026-12-15T02:00Z'):
+            self.assertIsNone(gap_target(slot, now))
+
+    def test_gap_checks_four_exact_daily_points_including_real_zero(self):
+        kv = MemoryKV()
+        archive = EstateKVArchive(kv)
+        archive.ingest(release(count=0, area=0))
+        archive.ingest(release(date='2024-10-04'))
+        archive.publish()
+        archive = EstateKVArchive(kv)
+        self.assertFalse(has_citywide_day(archive, '2024-10-03'))
+        self.assertTrue(has_citywide_day(archive, '2024-10-02'))
+        shard = archive.shard('estate_chengdu_transactions', '2024')
+        for row in shard['series'].values():
+            current = row['points'].pop('2024-10-02')
+            self.assertFalse(has_citywide_day(archive, '2024-10-02'))
+            row['points']['2024-10-02'] = current
+
+    def test_gap_runs_share_one_v2_write_and_skip_after_verified_recovery(self):
+        from core.finance_book import Book, FORMAT, SWITCH
+        from core.macro_core_kv import packed
+        kv = MemoryKV()
+        kv.finance_remote = True
+        kv.values[SWITCH] = packed({'format': FORMAT})
+        book = Book('estate')
+        book.meta['core'] = dict(version=1,storage='kv',series={},documents={},sources={})
+        book.publish(kv,bootstrap=True)
+        client = Mock(history_errors={})
+        target = '2024-10-02'
+        client.chengdu_channels = {'official': {'status':'ok','transport':'vps_relay','date':target}}
+        def collect(source, history):
+            if source == 'chengdu':
+                self.assertEqual(client.recovery_date, target)
+                if not available:
+                    raise ValueError('Chengdu gateway denied client authorization')
+                return [release(status='daily')]
+            group = {'nbs':'estate_sales','land':'estate_land','credit':'estate_credit'}[source]
+            return [dict(group=group, schema='test', source='test', url='https://example.org/'+source,
+                         records=[dict(metric='example',label='test',date='2024-09-30',unit='index',
+                                       frequency='monthly',value=10)])]
+        client.collect.side_effect = collect
+        for available, expected in [(False,'missing'), (True,'verified'), (True,None)]:
+            output = io.StringIO()
+            kv.writes.clear()
+            client.collect.reset_mock()
+            with patch.dict(os.environ, {'CHENGDU_RELAY_SECRET':'test-only', 'CHENGDU_RECOVERY_DATE':''}), \
+                 patch('sys.argv', ['collect','--source','all','--skip-chengdu']), \
+                 patch('core.kv_client.CloudflareKVClient',return_value=kv), \
+                 patch('scripts.collect_estate_core.EstateClient',return_value=client), \
+                 patch('scripts.collect_estate_core.gap_target',return_value=target), patch('sys.stdout', output):
+                self.assertEqual(main(),0)
+            report = json.loads(output.getvalue().splitlines()[-1])
+            self.assertEqual(report.get('chengduGap',{}).get('status'),expected)
+            self.assertEqual(report['degraded'],not available)
+            self.assertEqual(kv.writes,[book.key] if expected else [])
+            self.assertEqual(client.collect.call_count,4 if expected else 3)
+            self.assertEqual(has_citywide_day(EstateKVArchive(kv),target),available)
+
+    def test_incomplete_mixed_or_wrong_day_gap_never_replaces_official_data(self):
+        kv = MemoryKV()
+        archive = EstateKVArchive(kv)
+        partial = release()
+        partial['records'].pop()
+        archive.ingest(partial)
+        archive.publish()
+        archive = EstateKVArchive(kv)
+        day = '2024-10-02'
+        backup = release()
+        for record in backup['records']:
+            record['quality'] = 'secondary'
+        for batch in ([partial], [backup], [release(date='2024-10-01')], [release(), release()]):
+            with self.assertRaises(ValueError):
+                check_gap_release(archive,batch,day)
+        self.assertFalse(has_citywide_day(archive,day))
+        self.assertEqual(check_gap_release(archive,[release()],day),[release()])
 
     def test_second_unchanged_check_does_not_create_duplicate_snapshot_or_day(self):
         kv = MemoryKV()
