@@ -7,7 +7,19 @@ from core.macro_core_kv import MemoryKV, packed, digest, utc_now
 
 
 def same(a,b):
-    return without(a,'firstSeenAt','collectedAt','releaseKey') == without(b,'firstSeenAt','collectedAt','releaseKey')
+    def identity(point):
+        # Retain the original evidence; an optional display name is not a
+        # revision. Do not normalize other providers, dates or query strings.
+        result = without(point, 'firstSeenAt', 'collectedAt', 'releaseKey')
+        url = result.get('sourceUrl') or ''
+        if url:
+            result.pop('sourceName', None)
+        if result.get('schema') == 'nbs-house-price-tables-v2':
+            legacy = 'https://www.stats.gov.cn/sj/zxfbhjd/'
+            if url.startswith(legacy):
+                result['sourceUrl'] = 'https://www.stats.gov.cn/sj/zxfb/' + url[len(legacy):]
+        return result
+    return identity(a) == identity(b)
 
 
 def reconcile(book, updated):
@@ -57,7 +69,11 @@ def reconcile(book, updated):
                 values=resolve(updated,date,p)['value']
                 if any(v is not None and values.get(m) is None for m,v in old_values.items()):
                     raise ValueError('Valuation would replace an observed value with a gap')
-        book.rows[sid]=series
+    # The parser view contains resolved copies of aliases. Compare every copy
+    # against the SAME pre-update owners before installing any corrected rows.
+    # Otherwise an earlier owner revision makes an unchanged alias look like a
+    # conflicting independent observation (e.g. noon quote -> closing price).
+    book.rows.update(updated.rows)
     book.meta.update(updated.meta)
 
 

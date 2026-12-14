@@ -186,6 +186,7 @@ class MacroKVArchive:
         self.manifest['documents'][doc_id] = {'key': key, 'hash': fingerprint, 'group': group, 'url': release['url'],
             'firstSeenAt': first_seen, 'publishedDate': release.get('publishedDate'), 'publishedAt': release.get('publishedAt'),
             'collectedAt': collected, 'versions': version_number}
+        before_changes = self.changed
         for record, date, sid, shard in checked:
             value = record['value']
             metadata = {k: record[k] for k in ('metric', 'label', 'unit', 'frequency')}
@@ -216,6 +217,14 @@ class MacroKVArchive:
                     point['revisions'] = revisions
             row['points'][date] = point
             self.changed += 1
+        if hasattr(self.kv, 'book') and self.changed == before_changes:
+            # A different display label, URL alias or rolling request window
+            # alone must not create a new document head or advance its clock.
+            if prior_doc is None:
+                self.manifest['documents'].pop(doc_id)
+            else:
+                self.manifest['documents'][doc_id] = prior_doc
+            return
         self.versions += 1
         self.releases.append(copy.deepcopy(release))
 

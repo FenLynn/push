@@ -2,7 +2,7 @@ import json
 import unittest
 from core.finance_book import Book, PREFIX, SWITCH, FORMAT, decode
 from core.finance_codec import CORE, FUND, link, resolve
-from core.finance_runtime import reconcile
+from core.finance_runtime import reconcile, refresh_aliases, same
 from core.kv_client import CloudflareKVClient
 from core.macro_core_kv import MemoryKV,packed
 
@@ -112,3 +112,56 @@ class SingleArchiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             reconcile(b,incoming)
         self.assertEqual(self.kv.writes,[])
+
+    def test_unchanged_resolved_alias_follows_revision_regardless_of_import_order(self):
+        owner, alias = CORE+'margin.sh_close', CORE+'marketpe.sh_close'
+        day = '2026-12-14'
+        for order in [(owner,alias), (alias,owner)]:
+            book = Book('market')
+            book.rows[owner][day] = {'value':100}
+            book.rows[alias][day] = {'ref':[owner,None]}
+            updated = Book('market')
+            for sid in order:
+                updated.rows[sid][day] = ({'value':110,'revisions':[{'value':100}]}
+                                          if sid == owner else {'value':100})
+            reconcile(book,updated)
+            refresh_aliases(book)
+            self.assertEqual(book.rows[alias][day], {'ref':[owner,None]})
+            self.assertEqual(resolve(book,day,book.rows[alias][day])['value'],110)
+            self.assertEqual(book.rows[owner][day]['revisions'],[{'value':100}])
+            updated.rows[alias][day] = {'value':120}
+            with self.assertRaisesRegex(ValueError,'Conflicting'):
+                refresh_aliases(book)
+
+    def test_equivalent_attribution_does_not_hide_distinct_documents_or_revisions(self):
+        base = dict(value=40, quality='official', schema='nbs-house-price-tables-v2',
+                    sourceUrl='https://www.stats.gov.cn/sj/zxfbhjd/202611/t20261116_1965836.html')
+        current = dict(base, sourceUrl=base['sourceUrl'].replace('zxfbhjd','zxfb'))
+        self.assertTrue(same(base, current))
+        for field,value in [('quality','secondary'),('schema','v3'),('value',41),
+                ('sourceUrl',current['sourceUrl'].replace('1965836','1965837')),
+                ('observationStatus','daily'),('publishedDate','2026-12-14')]:
+            self.assertFalse(same(base,dict(current,**{field:value})))
+
+    def test_source_label_only_changes_create_no_evidence_or_storage(self):
+        from core.macro_core_kv import MacroKVArchive
+        kv=MemoryKV()
+        kv.finance_remote=True
+        kv.values[SWITCH]=packed({'format':FORMAT})
+        book=Book('market')
+        book.meta['core']=dict(version=1,storage='kv',series={},documents={},sources={})
+        book.meta['funding']=dict(version=1,series={},generatedAt='2026-12-01')
+        book.publish(kv,bootstrap=True)
+        for n,value in enumerate((12,12,14)):
+            kv.writes.clear()
+            archive=MacroKVArchive(kv,f'2026-12-0{n+1}T10:00:00+00:00')
+            row=dict(metric='weekly',label='weekly',frequency='weekly',date='2026-11-30',
+                     value=value,unit='CNY',quality='industry')
+            if not n:
+                row['sourceName']='original'
+            archive.ingest(dict(group='pig',schema='hog-weekly-history-v1',source='hog',
+                                url='https://example.org/weekly',records=[row]))
+            archive.publish()
+            self.assertEqual(kv.writes,[] if n==1 else [book.key])
+        point=Book.load(kv,'market').rows[CORE+'pig.weekly']['2026-11-30']
+        self.assertEqual(point['revisions'][0]['sourceName'],'original')

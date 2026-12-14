@@ -68,7 +68,7 @@ def needs_collection(kv, slot):
 def complete(kv, slot, audit, run_id, now=None):
     # Called only after exact published-audit -> KV readback succeeds.
     from scripts.verify_chengdu_relay import published_observations
-    _, date = published_observations(audit)
+    records, date = published_observations(audit)
     if date != slot[:10]:
         raise ValueError('Official source date is not the requested evening date; slot remains incomplete')
     if not re.fullmatch(r'\d+', str(run_id)):
@@ -78,6 +78,7 @@ def complete(kv, slot, audit, run_id, now=None):
         if not needs_collection(kv, slot):
             return False
     receipts['slots'][slot] = {'sourceDate': date, 'runId': str(run_id),
+        'quality': records[0]['quality'] if records else 'official',
         'verifiedAt': (now or dt.datetime.now(dt.timezone.utc)).isoformat(timespec='seconds')}
     result = kv.put(PREFIX + slot[:7], json.dumps(receipts, separators=(',', ':')))
     if not result.get('success'):

@@ -103,6 +103,28 @@ class ChengduRelayTests(unittest.TestCase):
         for call in (session.get.call_args, session.post.call_args):
             self.assertNotIn('X-Crawler-Secret', call.kwargs['headers'])
 
+    def test_transient_business_failure_restarts_timestamp_and_validation(self):
+        session = session_for([{'region_type':'全市', 'dated':'2026-12-14', 'spf_countnum':1,
+                                'clf_countnum':0, 'spf_area':100, 'clf_area':0}])
+        get_json = session.post.return_value.json
+        get_json.side_effect = [{'success':True,'data':{'success':False,'status':503}}, get_json.return_value]
+        with patch('core.chengdu_public.time.sleep') as sleep:
+            releases, channels = collect_chengdu(session, dt.datetime(2026,12,15,tzinfo=CST), '2026-12-14')
+        sleep.assert_called_once_with(5)
+        self.assertEqual(session.get.call_count,2)
+        self.assertEqual(channels['official']['date'],'2026-12-14')
+        self.assertEqual(releases[0]['records'][0]['observationStatus'],'daily')
+
+    def test_gateway_denial_does_not_retry_or_accept_undated_placeholders(self):
+        session = session_for()
+        session.post.return_value.json.return_value = {'success': False, 'status':400, 'message':'客户端未授权'}
+        session.get.return_value.text = '<html/>'
+        with patch('core.chengdu_public.time.sleep') as sleep, self.assertRaises(ChengduSourcesUnavailable) as err:
+            collect_chengdu(session, dt.datetime(2026,12,15,tzinfo=CST), '2026-12-14')
+        self.assertIn('denied client authorization',err.exception.channels['official']['error'])
+        self.assertEqual(session.post.call_count,1)
+        sleep.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

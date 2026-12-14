@@ -29,12 +29,28 @@ def ingest_native(archive, release, backfill=False):
         archive.ingest({**release, 'records': records})
 
 
+def repair_closes(archive, client, date):
+    """Repair just two original unadjusted close series, in one publication."""
+    date = dt.date.fromisoformat(date).isoformat()
+    for code, group, metric, label in (
+            ('000001.SS', 'margin', 'sh_close', '上证指数'),
+            ('000300.SS', 'marketreview', 'csi300_close', '沪深300指数')):
+        data, rows, url = client.index_close(code, metric, label+'收盘')
+        selected = [row for row in rows if row['date'] == date]
+        if len(selected) != 1:
+            raise ValueError('Missing or ambiguous original daily close: '+code+' '+date)
+        release = client.source_release(group, url, data, selected, '腾讯公开'+label+'原始day日线（非复权字段）')
+        ingest_native(archive, release, backfill=True)
+    return archive.publish()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', choices=['all', *SOURCES], default='all')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--backfill', action='store_true')
     parser.add_argument('--report')
+    parser.add_argument('--close-date', help='Recheck one published CN trading day, without running other sources')
     args = parser.parse_args()
     if args.dry_run:
         kv = MemoryKV()
@@ -44,7 +60,12 @@ def main():
         load_dotenv(Path(__file__).resolve().parents[1] / '.env')
         kv = CloudflareKVClient(timeout_seconds=30, direct=True)
     archive = MacroKVArchive(kv)
-    client = MarketNativeClient(archive=archive)
+    client = MarketNativeClient(archive=archive, incremental=not args.backfill)
+    if args.close_date:
+        if args.backfill or args.source != 'all':
+            parser.error('Choose only a close date')
+        print(json.dumps(repair_closes(archive, client, args.close_date)))
+        return 0
     client.existing_commodity_rollup = any(r['id'] == 'finance.kvcore.commodity.close_monthly_archive' for r in archive.original['series'])
     report = {'mode': 'dry-run' if args.dry_run else 'kv-only', 'sources': {}}
     for source in SOURCES if args.source == 'all' else [args.source]:

@@ -59,6 +59,27 @@ class ChengduBackupNotReady(ValueError):
     """The public SSR shell loaded but did not publish an observation."""
 
 
+class ChengduTransient(ValueError):
+    """A temporary service failure, not an authorization or data error."""
+
+
+def _check_gateway(payload):
+    # The gateway can return HTTP 200 for BOTH denials and temporary errors.
+    # Never log a response body or retry a denial with alternate credentials.
+    for layer in (payload, payload.get('data') if isinstance(payload, dict) else None):
+        if not isinstance(layer, dict):
+            raise ValueError('Chengdu gateway response malformed')
+        if layer.get('success') is True:
+            continue
+        code = str(layer.get('status') or layer.get('code') or '')
+        message = str(layer.get('message') or layer.get('msg') or '')
+        if code in ('401', '403') or re.search('未授权|无权限|拒绝访问|未登录|鉴权|unauthori[sz]ed|forbidden', message, re.I):
+            raise ValueError('Chengdu gateway denied client authorization')
+        if code in ('408','429','500','502','503','504') or re.search('超时|繁忙|稍后再试|timeout', message, re.I):
+            raise ChengduTransient('Chengdu gateway temporarily unavailable')
+        raise ValueError('Chengdu public gateway did not confirm success')
+
+
 def fetch_chengdu(session, date=None):
     # An explicit date is a historical request, not permission to relabel the
     # gateway's latest snapshot. The public endpoint currently ignores it.
@@ -87,8 +108,7 @@ def fetch_chengdu(session, date=None):
                  'Referer': PUBLIC_PAGE, 'Origin': BASE, **auth},
         timeout=(8, 25), allow_redirects=False), relay)
     payload = response.json()
-    if not payload.get('success') or not (payload.get('data') or {}).get('success'):
-        raise ValueError('Chengdu public gateway did not confirm success')
+    _check_gateway(payload)
     rows = (payload.get('data') or {}).get('data')
     if not isinstance(rows, list):
         raise ValueError('Chengdu public rows missing')
@@ -226,6 +246,10 @@ def _bounded(call, retry_unpopulated=False):
     for attempt in range(2):
         try:
             return call()
+        except ChengduTransient:
+            if attempt:
+                raise
+            time.sleep(5)
         except ChengduBackupNotReady:
             # HTTP 200 alone is not a successful observation. The SSR backend
             # sometimes leaves its timestamp and data empty; re-read once, but
@@ -241,13 +265,17 @@ def _bounded(call, retry_unpopulated=False):
             time.sleep(2)
 
 
-def collect_chengdu(session, now=None):
+def collect_chengdu(session, now=None, target_date=None):
     """Independent public fallback with provenance; official data wins per date."""
     now = now or dt.datetime.now(CST)
+    if target_date is not None:
+        target_date = dt.date.fromisoformat(target_date).isoformat()
+        if target_date > now.date().isoformat():
+            raise ValueError('Cannot recover future Chengdu data')
     channels, releases = {}, []
     try:
-        raw_rows = _bounded(lambda: fetch_chengdu(session))
-        records, date = parse_chengdu(raw_rows)
+        raw_rows = _bounded(lambda: fetch_chengdu(session, target_date) if target_date else fetch_chengdu(session))
+        records, date = parse_chengdu(raw_rows, expected_date=target_date)
         try:
             records.extend(parse_chengdu_regions(raw_rows))
             channels['regions'] = {'status': 'ok', 'date': date, 'scope': '中心城区 / 郊区新城'}
@@ -255,7 +283,7 @@ def collect_chengdu(session, now=None):
             # Preserve valid citywide observations when a regional breakdown
             # is absent or inconsistent. Never infer a regional observation.
             channels['regions'] = {'status': 'unavailable', 'error': str(exc)}
-        if now.date() - dt.date.fromisoformat(date) > dt.timedelta(days=2):
+        if not target_date and now.date() - dt.date.fromisoformat(date) > dt.timedelta(days=2):
             raise ValueError('Chengdu official observation is stale')
         for record in records:
             record.update(sourceName='成都市住建公开日成交（住宅；按原统计区域）',
@@ -270,7 +298,7 @@ def collect_chengdu(session, now=None):
         os.getenv('CHENGDU_RELAY_BASE_URL', '').strip() or os.getenv('CHENGDU_RELAY_SECRET', '').strip()
     ) else 'direct'
     # Official often publishes yesterday; also preserve today's live snapshot.
-    if not releases or releases[-1]['records'][0]['date'] < now.date().isoformat():
+    if not releases or (not target_date and releases[-1]['records'][0]['date'] < now.date().isoformat()):
         try:
             def read_backup():
                 response = session.get(BACKUP_PAGE, timeout=(8, 20))
@@ -278,6 +306,8 @@ def collect_chengdu(session, now=None):
                 response.encoding = 'utf-8'
                 return parse_public_backup(response.text, now)
             backup = _bounded(read_backup, retry_unpopulated=True)
+            if target_date and backup['publishedDate'] != target_date:
+                raise ValueError('Backup cutoff does not match recovery date')
             releases.append(backup)
             channels['public_backup'] = {'status': 'ok', 'date': backup['publishedDate'], 'observedAt': backup['publishedAt']}
         except (requests.RequestException, ValueError, TypeError) as exc:

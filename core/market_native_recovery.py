@@ -123,9 +123,10 @@ class MarketNativeClient(LongMarketHistoryClient):
     hosts = LongMarketHistoryClient.hosts | {'stock2.finance.sina.com.cn', 'cdn.jin10.com',
         'query1.finance.yahoo.com', 'legulegu.com', 'proxy.finance.qq.com', 'thisisatemplinkurlfortestverify.660415.xyz'}
 
-    def __init__(self, archive=None):
+    def __init__(self, archive=None, *, incremental=False):
         super().__init__()
         self.archive = archive
+        self.incremental = incremental
         self.funding_snapshot = None
 
     def stored_series(self, sid, metric, unit):
@@ -194,10 +195,18 @@ class MarketNativeClient(LongMarketHistoryClient):
                 self.china_indices = {}
             if code not in self.china_indices:
                 pages, rows = [], []
-                first = 1990 if code == 'sh000001' else 2005
-                for year in range(first, dt.date.today().year + 1, 2):
-                    start = f'{year}-01-01'
-                    end = min(dt.date(year + 1, 12, 31), dt.date.today()).isoformat()
+                now = dt.datetime.now(dt.timezone(dt.timedelta(hours=8)))
+                until = now.date() if now.time() >= dt.time(15, 5) else now.date() - dt.timedelta(days=1)
+                first = dt.date(1990 if code == 'sh000001' else 2005, 1, 1)
+                history = getattr(self.archive, 'original', {}).get('series', [])
+                latest = next((item['latest']['date'] for item in history
+                               if item.get('metric') == metric and item.get('latest')
+                               and item.get('group') == ('margin' if code == 'sh000001' else 'marketreview')), None)
+                if self.incremental and latest:
+                    first = dt.date.fromisoformat(latest) - dt.timedelta(days=90)
+                for year in range(first.year, until.year + 1, 2):
+                    start = max(first, dt.date(year, 1, 1)).isoformat()
+                    end = min(dt.date(year + 1, 12, 31), until).isoformat()
                     payload = json.loads(self.get(url + '?' + urlencode({'param':
                         f'{code},day,{start},{end},640,'})))
                     data = payload.get('data')
@@ -211,12 +220,12 @@ class MarketNativeClient(LongMarketHistoryClient):
                     # shorter current interval. Accept only if it reaches back
                     # before our start, proving the requested interval fits.
                     rows += [{'date': item[0], 'close': item[2]} for item in data if start <= item[0] <= end]
-                if len(rows) < 365:
+                if not rows or (not (self.incremental and latest) and len(rows) < 365):
                     raise ValueError('Index native history unexpectedly short; previous history retained')
                 self.china_indices[code] = ({'symbol': code, 'rawDayPages': pages}, rows)
             payload, rows = self.china_indices[code]
             parsed = parse_daily(rows, 'date', 'close', metric, label, '点')
-            if len(parsed) < 365:
+            if not parsed or (not self.incremental and len(parsed) < 365):
                 raise ValueError('Index pages did not provide distinct complete daily history')
             return payload, parsed, url + '?symbol=' + code + '&period=day'
         url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + symbol

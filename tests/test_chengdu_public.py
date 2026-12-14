@@ -27,6 +27,37 @@ def page(stamp='2024-10-02 18:35', count='10', area='1200.50'):
 
 
 class ChengduTests(unittest.TestCase):
+    def test_single_date_recovery_rejects_wrong_backup_cutoff(self):
+        session = Mock()
+        session.get.return_value.text = page()
+        with patch('core.chengdu_public.fetch_chengdu', side_effect=ValueError('no official data')):
+            with self.assertRaises(ChengduSourcesUnavailable):
+                collect_chengdu(session, NOW, target_date='2024-10-01')
+
+    def test_secondary_acceptance_requires_exact_date_scope_cutoff_and_readback(self):
+        from scripts.verify_chengdu_relay import published_observations, verify_kv
+        kv=MemoryKV()
+        archive=EstateKVArchive(kv)
+        backup=parse_public_backup(page(),NOW)
+        archive.ingest(backup)
+        channels={'official':{'status':'unavailable','transport':'vps_relay'},
+                  'public_backup':{'status':'ok','date':'2024-10-02','observedAt':backup['publishedAt']}}
+        archive.source_status('estate_chengdu_transactions')
+        archive.manifest['sources']['estate_chengdu_transactions']['channels']=channels
+        archive.publish()
+        audit={'report':{'expectedDate':'2024-10-02','storage':'kv','dryRun':False,
+                        'sources':{'chengdu':{'channels':channels,'releases':1}}},
+               'shards':archive.shards}
+        records,day=published_observations(audit)
+        self.assertTrue(all(r['quality']=='secondary' for r in records))
+        verify_kv(kv,records,day)
+        channels['public_backup']['observedAt']='2024-10-02T18:40:00+08:00'
+        with self.assertRaises(ValueError):
+            published_observations(audit)
+        audit['report']['expectedDate']='2024-10-03'
+        with self.assertRaises(ValueError):
+            published_observations(audit)
+
     def test_history_request_rejects_latest_snapshot_instead_of_relabelling(self):
         rows = [{'region_type': '全市', 'dated': '2024-10-02',
                  'spf_countnum': 10, 'clf_countnum': 20, 'spf_area': 1200.5, 'clf_area': 2000}]

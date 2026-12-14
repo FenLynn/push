@@ -287,5 +287,5 @@ class EstateClient(OfficialMacroClient):
                     yield parse_mortgage_pdf(self.get(pdfs[0], True), pdfs[0], title, doc['publishedDate'])
         elif source == 'chengdu':
             from core.chengdu_public import collect_chengdu
-            releases, self.chengdu_channels = collect_chengdu(self.session)
+            releases, self.chengdu_channels = collect_chengdu(self.session, target_date=getattr(self, 'recovery_date', None))
             yield from releases

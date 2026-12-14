@@ -31,6 +31,9 @@ def main():
     parser.add_argument('--output', help='Local public-data audit bundle, no credentials')
     parser.add_argument('--verified-index', help='Previously verified audit bundle: re-fetch missing NBS URLs, never import its values')
     args = parser.parse_args()
+    recovery = os.getenv('CHENGDU_RECOVERY_DATE', '').strip()
+    if recovery and (args.source != 'chengdu' or args.history or os.getenv('CHENGDU_NIGHTLY_SLOT')):
+        parser.error('Date-specific recovery requires a standalone Chengdu run')
     if args.skip_chengdu and args.source != 'all':
         parser.error('--skip-chengdu is only valid with --source all')
     if args.dry_run:
@@ -41,7 +44,10 @@ def main():
         load_dotenv(Path(__file__).resolve().parents[1] / '.env')
         kv = CloudflareKVClient(timeout_seconds=30, direct=True)
     archive, client = EstateKVArchive(kv), EstateClient()
+    client.recovery_date = recovery or None
     report = {'storage': 'kv', 'dryRun': args.dry_run, 'sources': {}}
+    if recovery or os.getenv('CHENGDU_NIGHTLY_SLOT'):
+        report['expectedDate'] = recovery or os.environ['CHENGDU_NIGHTLY_SLOT'][:10]
     sources = ['nbs', 'land', 'credit', 'chengdu'] if args.source == 'all' else [args.source]
     if args.skip_chengdu:
         sources.remove('chengdu')
@@ -96,6 +102,9 @@ def main():
         print(json.dumps({source: report['sources'][source]}, ensure_ascii=False), flush=True)
         if error and os.getenv('GITHUB_ACTIONS') == 'true':
             print(f'::warning title=Estate source retained::{source}: {error}')
+    # A failed one-off lookup must not change even the current source health.
+    if recovery and report['sources']['chengdu']['error']:
+        return 1
     # Publish source health even on first-run empty sources; no empty successful observations.
     report.update(archive.publish())
     report['degraded'] = any(info['error'] for info in report['sources'].values())

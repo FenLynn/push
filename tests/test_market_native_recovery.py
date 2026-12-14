@@ -15,6 +15,24 @@ from scripts.collect_market_native import ingest_native
 
 
 class NativeRecoveryTests(unittest.TestCase):
+    def test_incremental_cn_closes_skip_open_session_and_only_query_recent_window(self):
+        from types import SimpleNamespace
+        class Noon(dt.datetime):
+            @classmethod
+            def now(cls,tz=None):
+                return cls(2026,12,14,12,30,tzinfo=tz)
+        archive=SimpleNamespace(original={'series':[{'group':'margin','metric':'sh_close',
+                                                   'latest':{'date':'2026-12-11'}}]})
+        client=MarketNativeClient(archive=archive,incremental=True)
+        days=[['2026-12-11',100,101],['2026-12-14',99,99]]
+        response=json.dumps({'code':0,'data':{'sh000001':{'day':days}}})
+        with patch('core.market_native_recovery.dt.datetime', Noon), patch.object(client,'get',return_value=response) as get:
+            _,rows,_=client.index_close('000001.SS','sh_close','test')
+        get.assert_called_once()
+        self.assertEqual([r['date'] for r in rows],['2026-12-11'])
+        params=parse_qs(urlparse(get.call_args.args[0]).query)['param'][0].split(',')
+        self.assertEqual(params[2:4],['2026-09-12','2026-12-13'])
+
     def test_reuses_native_funding_and_bond_kv_without_protected_http(self):
         kv = MemoryKV()
         funding = {'id': 'finance.fundflow.all.margin_balance', 'metric': 'margin_balance',

@@ -30,6 +30,10 @@ on:
       - .github/workflows/macro-core-kv.yml
   workflow_dispatch:
     inputs:
+      close_date:
+        description: 'Optional YYYY-MM-DD: repair only original Shanghai / CSI 300 closes'
+        type: string
+        default: ''
       source:
         description: 'all / observations / nbs / a single observation group'
         default: all
@@ -78,39 +82,45 @@ jobs:
       - run: python -m unittest discover -s tests -p test_finance_workflow_isolation.py
       - run: python -m unittest discover -s tests -p test_valuation_kv.py
       - run: python -m unittest discover -s tests -p test_finance_single.py
+      - name: Reconcile one day of original index closes
+        if: inputs.close_date
+        env:
+          CLOSE_DATE: ${{ inputs.close_date }}
+        run: python scripts/collect_market_native.py --close-date "$CLOSE_DATE"
       - name: Funding increments under the same market writer lock
         id: funding
         continue-on-error: true
-        if: (inputs.source || 'all') == 'all'
+        if: "!inputs.close_date && (inputs.source || 'all') == 'all'"
         run: python scripts/collect_funding.py
       - name: Compact native daily valuations and bounded recent increments (KV only)
         id: valuations
         continue-on-error: true
+        if: "!inputs.close_date"
         run: python scripts/collect_valuation.py --write-budget 100 --daily-write-budget 150 --report artifacts/valuation-coverage.json
       - name: Restore complete hog weekly history first (KV only)
         id: pig
         continue-on-error: true
-        if: inputs.backfill && inputs.source != 'valuation'
+        if: "!inputs.close_date && inputs.backfill && inputs.source != 'valuation'"
         run: python scripts/collect_macro_core.py --source pig --backfill --report artifacts/macro-pig-history.json
       - name: Repair verified forex history and first OMO release (KV only)
         id: remaining
         continue-on-error: true
-        if: inputs.backfill && inputs.source != 'valuation'
+        if: "!inputs.close_date && inputs.backfill && inputs.source != 'valuation'"
         run: python scripts/repair_macro_remaining.py --publish --report artifacts/macro-remaining-repair.json
       - name: Recover native market frequencies without expanding monthly averages
         id: native
         continue-on-error: true
-        if: inputs.source != 'valuation'
+        if: "!inputs.close_date && inputs.source != 'valuation'"
         run: python scripts/collect_market_native.py --report artifacts/macro-native-recovery.json
       - name: Scan public histories once and resume a bounded publication batch
         id: history
         continue-on-error: true
-        if: inputs.backfill && inputs.source != 'valuation'
+        if: "!inputs.close_date && inputs.backfill && inputs.source != 'valuation'"
         run: python scripts/backfill_macro_history.py --scan --publish --budget 2000 --report artifacts/macro-history-resume.json
       - name: Incrementally collect official releases (KV only, no D1)
         id: official
         continue-on-error: true
-        if: inputs.source != 'valuation'
+        if: "!inputs.close_date && inputs.source != 'valuation'"
         env:
           SOURCE: ${{ inputs.source || 'all' }}
           PAGES: ${{ inputs.pages || '3' }}
@@ -121,7 +131,7 @@ jobs:
           if [ "$BACKFILL" = true ]; then args+=(--backfill); fi
           python scripts/collect_macro_core.py "${args[@]}"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && !inputs.close_date
         with:
           name: macro-kv-coverage
           path: |
