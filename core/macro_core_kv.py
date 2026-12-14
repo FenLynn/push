@@ -148,7 +148,9 @@ class MacroKVArchive:
             fields += ('text',)
         fingerprint = digest({k: release.get(k) for k in fields})
         prior_doc = self.manifest['documents'].get(doc_id)
-        if prior_doc and prior_doc['hash'] == fingerprint:
+        # V2 may have received a newer revision through a second canonical
+        # URL. Its current observations, not a per-URL hash, decide equality.
+        if prior_doc and prior_doc['hash'] == fingerprint and not hasattr(self.kv, 'book'):
             if all(date in self.shard(group, date[:4])['series'].get(sid, {}).get('points', {})
                    for _, date, sid in prepared):
                 return

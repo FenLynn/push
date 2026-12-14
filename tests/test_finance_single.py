@@ -138,6 +138,7 @@ class SingleArchiveTests(unittest.TestCase):
                     sourceUrl='https://www.stats.gov.cn/sj/zxfbhjd/202611/t20261116_1965836.html')
         current = dict(base, sourceUrl=base['sourceUrl'].replace('zxfbhjd','zxfb'))
         self.assertTrue(same(base, current))
+        self.assertFalse(same(dict(base,sourceName='A'), dict(current,sourceName='B')))
         for field,value in [('quality','secondary'),('schema','v3'),('value',41),
                 ('sourceUrl',current['sourceUrl'].replace('1965836','1965837')),
                 ('observationStatus','daily'),('publishedDate','2026-12-14')]:
@@ -165,3 +166,40 @@ class SingleArchiveTests(unittest.TestCase):
             self.assertEqual(kv.writes,[] if n==1 else [book.key])
         point=Book.load(kv,'market').rows[CORE+'pig.weekly']['2026-11-30']
         self.assertEqual(point['revisions'][0]['sourceName'],'original')
+
+    def test_corrected_close_only_advances_a_proven_alias_reference(self):
+        owner, alias = CORE+'margin.sh_close', CORE+'marketpe.sh_close'
+        book = Book('market')
+        evidence = dict(sourceUrl='https://example.org/day', quality='secondary',
+                        releaseKey='evidence:sha256:old', collectedAt='12:00')
+        for day in ('2026-12-11','2026-12-14'):
+            book.rows[owner][day] = dict(evidence,value=101,collectedAt='16:00',
+                releaseKey='evidence:sha256:new',revisions=[dict(evidence,value=100)])
+            book.rows[alias][day] = dict(evidence,ref=[owner,None])
+        book.rows[alias]['2026-12-11']['releaseKey']='other'
+        refresh_aliases(book)
+        self.assertEqual(book.rows[alias]['2026-12-11']['releaseKey'],'other')
+        self.assertEqual(book.rows[alias]['2026-12-14'],dict(evidence,ref=[owner,None],
+                         collectedAt='16:00',releaseKey='evidence:sha256:new'))
+
+    def test_nbs_url_alias_does_not_mask_a_real_reversion(self):
+        from core.estate_core_sources import EstateKVArchive
+        kv=MemoryKV()
+        kv.finance_remote=True
+        kv.values[SWITCH]=packed({'format':FORMAT})
+        book=Book('estate')
+        book.meta['core']=dict(version=1,storage='kv',series={},documents={},sources={})
+        book.publish(kv,bootstrap=True)
+        for n,(path,value) in enumerate([('zxfbhjd',100),('zxfb',100),('zxfb',99),
+                                          ('zxfbhjd',100),('zxfb',100)]):
+            kv.writes.clear()
+            archive=EstateKVArchive(kv,f'2026-12-0{n+1}T10:00:00+00:00')
+            row=dict(metric='price',label='price',frequency='monthly',date='2026-10-31',
+                     value=value,unit='index',quality='official')
+            archive.ingest(dict(group='estate_chengdu_price',schema='nbs-house-price-tables-v2',
+                source='NBS',url=f'https://www.stats.gov.cn/sj/{path}/202611/t20261116_1965836.html',
+                records=[row]))
+            archive.publish()
+            self.assertEqual(kv.writes,[] if n in (1,4) else [book.key])
+        point=Book.load(kv,'estate').rows['estate.kvcore.estate_chengdu_price.price']['2026-10-31']
+        self.assertEqual([r['value'] for r in point['revisions']]+[point['value']],[100,99,100])

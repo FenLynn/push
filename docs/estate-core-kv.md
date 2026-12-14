@@ -120,7 +120,9 @@ VPS仅保留成都出网中转；已安装的新增主机timer单独停用，不
 
 - 2026-12-11清理：原生GitHub cron出现跨日/白天延迟并触发来源日期保护，现已从 `estate-core-kv.yml` 删除。只保留原auto-scheduler的21:17、23:17派发，不再制造重复失败告警。旧失败运行记录保留作审计证据，已存历史不删。VPS原21:27、23:27主机timer也已废止。停用说明见 [vps-ops](https://github.com/FenLynn/vps-ops/blob/main/docs/chengdu_github_timer.md)。
 - auto-scheduler固定传 `source=chengdu`、`history=false`、`verify_relay=true` 和 `nightly_slot=YYYY-MM-DD/21` 或 `/23`。普通人工诊断留空 `nightly_slot`，原全国共享调用不变。
-- 定时和人工调用共享原单写者并发组，在读取成都源之前检查 `estate:chengdu:nightly:v1:YYYY-MM` 的月度小回执；只有当日官方日期、源发布和精确KV回读全部通过，最后一步才保存时段、runId、sourceDate、verifiedAt。失败无完成回执，同一时段内人工可重试；同一时段已核验则不再采集/发布。
+- 定时和人工调用共享原单写者并发组。定时任务先检查 `estate:chengdu:nightly:v1:YYYY-MM` 的月度小回执；同一时段已核验则不再采集。中转访问检查不再提前读取官方数据；采集时官方不可用仍会独立查询公开备用页。官方拒绝授权不重试，不改凭据。
+- 仅在对应日期的有效观测发布并精确回读 KV 后，保存时段、runId、sourceDate、quality 和 verifiedAt。官方直采为 official；转引必须带明确的当日截止时间，记为 secondary / intraday，不能当作官方日终值。返回昨日数据只按昨日存储，不能完成当日回执。晚间 23 点的土地任务不因成交上游不可用而跳过。
+- 按日核查：手动运行 `estate-core-kv.yml`，设置 `source=chengdu`、`recovery_date=YYYY-MM-DD`，不设 nightly_slot 或 history。只收来源明示为目标日的全市住宅数据；两路均无符合条件的记录时退出失败，不发布、不补零、不补签历史回执。该入口不代表上游支持任意历史日期。
 - 回执不是KV锁，也不改变金融历史。KV可见性延迟可能产生冗余读取，仍由原内容指纹/不可变年度分片避免重复历史。数据修订照常保留；21点和23点是不同核实槽，不能因第一槽成功跳过第二槽。
 - 不补跑跨日的实时源，拒绝过早/过期/未来的槽；只有21:17—22:47或23:17—23:59当日窗口受理。若当天源尚未更新，保留合法旧源日期但不把该槽标为已完成。不估算、不补零、不用D1或wrangler。
 

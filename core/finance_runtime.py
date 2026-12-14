@@ -12,7 +12,7 @@ def same(a,b):
         # revision. Do not normalize other providers, dates or query strings.
         result = without(point, 'firstSeenAt', 'collectedAt', 'releaseKey')
         url = result.get('sourceUrl') or ''
-        if url:
+        if url and not (a.get('sourceName') and b.get('sourceName')):
             result.pop('sourceName', None)
         if result.get('schema') == 'nbs-house-price-tables-v2':
             legacy = 'https://www.stats.gov.cn/sj/zxfbhjd/'
@@ -109,6 +109,22 @@ def refresh_aliases(book):
         for date,row in book.rows[owner].items():
             if date not in book.rows[sid] and date not in book.before.get(owner,{}):
                 book.rows[sid][date]=dict(without(row,'value','revisions'),ref=[owner,None])
+            elif sid == CORE+'marketpe.sh_close':
+                # A V2 alias may still cite the superseded intraday evidence.
+                # Advance only a proven reference to this exact provider's
+                # previous revision. Independent legacy citations stay intact.
+                ref = book.rows[sid].get(date, {})
+                if (ref.get('ref') == [owner,None] and row.get('collectedAt')
+                        and str(row.get('releaseKey')).startswith('evidence:sha256:')
+                        and ref.get('releaseKey') != row['releaseKey']
+                        and row.get('sourceUrl') and all(ref.get(k) == row.get(k)
+                            for k in ('sourceUrl','schema','quality'))
+                        and any(r.get('releaseKey') == ref.get('releaseKey')
+                                and r.get('collectedAt') == ref.get('collectedAt')
+                                and r.get('sourceUrl') == row['sourceUrl']
+                                for r in row.get('revisions', []))):
+                    book.rows[sid][date] = dict(ref,releaseKey=row['releaseKey'],
+                                                 collectedAt=row['collectedAt'])
     # A regular monthly view must follow its own provider, not observed/daily PE.
     for sid,(symbol,metric) in PE.items():
         owner=VAL+'legu_monthly.'+symbol
