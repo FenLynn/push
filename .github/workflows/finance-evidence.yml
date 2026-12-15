@@ -1,0 +1,52 @@
+name: Finance frozen evidence
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [audit, start, resume]
+        default: audit
+        required: true
+  # Cannot initialize a plan; Python also enforces the fixed 2026 UTC window.
+  schedule:
+    - cron: '37 2 16-21 12 *'
+permissions:
+  contents: read
+concurrency:
+  group: finance-frozen-evidence-single-writer
+  cancel-in-progress: false
+jobs:
+  evidence:
+    if: github.repository == 'FenLynn/push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - name: Check one-time schedule window
+        env:
+          TRIGGER: ${{ github.event_name }}
+        run: |
+          if [ "$TRIGGER" = schedule ] && [ "$(date -u +%Y)" != 2026 ]; then
+            echo 'EXPIRED=true' >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v4
+        if: env.EXPIRED != 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: env.EXPIRED != 'true'
+        with:
+          python-version: '3.12'
+      - name: Test evidence recovery and failure guards
+        if: env.EXPIRED != 'true'
+        run: |
+          python -m pip install requests==2.32.5 python-dotenv==1.1.1
+          python -m unittest discover -s tests -p 'test_finance_evidence.py'
+      - uses: ./.github/actions/load-dotenv
+        if: env.EXPIRED != 'true'
+        with:
+          env_text: ${{ secrets.PUSH_ENV_FILE }}
+      - name: Verify and advance at most one UTC wave
+        if: env.EXPIRED != 'true'
+        env:
+          MODE: ${{ inputs.mode || 'resume' }}
+        run: python -u scripts/finance_evidence.py --mode "$MODE"
