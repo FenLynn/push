@@ -5,9 +5,18 @@
   "authorName": "有思独行",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1797251062382,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49285344238",
+  "fetchedAt": 1797294241856,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49428557597",
   "items": [
+    {
+      "cover": "https://i1.hdslb.com/bfs/archive/fbdec9de73a0edded524473056a023734aba8fd1.jpg",
+      "kind": "video",
+      "id": "BV1AUC9zHEQP",
+      "name": "“这一刻，忘记我是我，只是小螃蟹”",
+      "published": 1797257733,
+      "ownerUid": "411491748",
+      "exclusive": false
+    },
     {
       "cover": "https://i2.hdslb.com/bfs/archive/50a99d72da0ba29014692c3aff17bd37232cb040.jpg",
       "kind": "video",
