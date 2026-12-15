@@ -5,9 +5,18 @@
   "authorName": "有思独行",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1797294241856,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49428557597",
+  "fetchedAt": 1797337464580,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/49539086362",
   "items": [
+    {
+      "cover": "https://i2.hdslb.com/bfs/archive/66e28a05c6541ec9e987d7fcf4a916976351be04.jpg",
+      "kind": "video",
+      "id": "BV1hHUAzvEqc",
+      "name": "马上30岁，再次辞职去环游中国，值得吗？答案在路上……",
+      "published": 1797307056,
+      "ownerUid": "411491748",
+      "exclusive": false
+    },
     {
       "cover": "https://i1.hdslb.com/bfs/archive/fbdec9de73a0edded524473056a023734aba8fd1.jpg",
       "kind": "video",
