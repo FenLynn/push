@@ -131,6 +131,37 @@ class EvidenceTest(unittest.TestCase):
         self.assertIn(name,self.kv.values)
         self.assertEqual(self.kv.deletions,[])
 
+    def test_shared_wait_and_no_writes_on_resume(self):
+        names = [n for w,n,b in ev.partitions(self.rows) if not w]
+        self.assertGreater(len(names),1)
+        put = self.kv.put
+        with patch.object(self.kv,'put',wraps=put) as save:
+            def staging_wait(delay):
+                self.assertEqual(delay,25)
+                self.assertTrue(all(n in self.kv.values for n in names))
+                self.assertEqual(self.kv.deletions,[])
+                raise RuntimeError('interrupted')
+            with patch.object(ev.time,'sleep',side_effect=staging_wait),self.assertRaisesRegex(RuntimeError,'interrupted'):
+                self.run_task()
+            save.reset_mock()
+            self.assertEqual(self.run_task('resume')['retired'],3)
+            save.assert_not_called()
+
+    def test_listed_but_not_readable_block_never_replaced(self):
+        name, batch = next(ev.partitions(self.rows))[1:]
+        with patch.object(self.kv,'put') as save,self.assertRaisesRegex(ValueError,'refuse overwrite'):
+            ev.stage_block(self.kv,name,batch,{name})
+        save.assert_not_called()
+        self.assertEqual(self.kv.deletions,[])
+
+    def test_disappearing_last_block_stops_whole_wave(self):
+        name = [n for w,n,b in ev.partitions(self.rows) if not w][-1]
+        with patch.object(ev.time,'sleep',side_effect=lambda _: self.kv.values.pop(name,None)):
+            with self.assertRaisesRegex(ValueError,'Incomplete staged wave'):
+                self.run_task()
+        self.assertEqual(self.kv.deletions,[])
+        self.assertEqual(self.run_task('resume')['retired'],3)
+
     def test_partial_delete_fails_closed_then_resumes_only_remaining_keys(self):
         def interrupted(url,json,**kwargs):
             return self.kv.remove(url,json[:1],**kwargs)

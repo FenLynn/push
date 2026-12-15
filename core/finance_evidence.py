@@ -235,17 +235,20 @@ def read_source(kv, batch):
     return data
 
 
-def ensure_block(kv, name, batch):
+def stage_block(kv, name, batch, listed):
+    """Write once, then verify the whole wave after a shared propagation wait."""
+    require(name.startswith(ROOT) and name not in (INDEX, PROGRESS), 'Not an evidence block')
     raw = get(kv, name)
     if raw is not None:
         verify_block(batch,raw)
-        return False
+        return None
+    require(name not in listed, 'Listed evidence not readable; refuse overwrite')
     original = read_source(kv, batch)
     encoded = encode(b''.join(original[k].encode() for k,_,_ in batch))
     require(verify_block(batch,encoded) == original, 'Compression failed')
-    raw = verified_write(kv,name,encoded)
-    require(verify_block(batch,raw) == original, 'First restore failed')
-    return True
+    require(get(kv,name) is None, 'Unexpected concurrent block; stop')
+    require(kv.put(name,encoded).get('success'), 'KV upload not confirmed; stop')
+    return sha(encoded)
 
 
 def retire(kv, day, wave, rows, name, permit):
@@ -351,17 +354,26 @@ def run(kv, mode):
         print('UTC allowance already used; no further action today')
         return before
     selected = [(name,batch) for w,name,batch in partitions(rows) if w==wave]
-    created = 0
+    listed = list_prefix(kv,ROOT)
+    created = {}
     for i,(name,batch) in enumerate(selected,1):
         check_window(day)
-        created += ensure_block(kv,name,batch)
+        fingerprint = stage_block(kv,name,batch,listed)
+        if fingerprint is not None:
+            created[name] = fingerprint
         if i%8 == 0:
-            print('Blocks checked:',i,'of',len(selected),flush=True)
-    print('First restore passed for wave',wave+1,'new blocks:',created,flush=True)
+            print('Blocks staged or reused:',i,'of',len(selected),flush=True)
     # No old value is removed until the entire wave has propagated and restored.
     if created:
         for _ in range(3):
             time.sleep(25)
+    require({name for name,_ in selected} <= list_prefix(kv,ROOT), 'Incomplete staged wave')
+    for name,batch in selected:
+        raw = get(kv,name)
+        if name in created and (raw is None or sha(raw) != created[name]):
+            raise RuntimeError('KV readback differs; no removal allowed')
+        verify_block(batch,raw)
+    print('First restore passed for wave',wave+1,'new blocks:',len(created),flush=True)
     check_live(kv)
     staged = inspect(kv,rows)
     require(staged['retired'] == before['retired'],'Concurrent removal detected')
