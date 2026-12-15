@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 import requests
 from core.chengdu_public import (BASE, RESOURCE, RELAY_BASE, CST, chengdu_relay_config,
                                  fetch_chengdu, collect_chengdu, ChengduSourcesUnavailable)
+from scripts.collect_estate_core import missing_reason
 
 
 def session_for(rows=None):
@@ -122,8 +123,36 @@ class ChengduRelayTests(unittest.TestCase):
         with patch('core.chengdu_public.time.sleep') as sleep, self.assertRaises(ChengduSourcesUnavailable) as err:
             collect_chengdu(session, dt.datetime(2026,12,15,tzinfo=CST), '2026-12-14')
         self.assertIn('denied client authorization',err.exception.channels['official']['error'])
+        self.assertEqual(err.exception.channels['official']['reason'], 'gateway_denied')
+        self.assertIsNone(missing_reason(err.exception.channels, '2026-12-14'))  # Broken HTML, not a known empty page.
         self.assertEqual(session.post.call_count,1)
         sleep.assert_not_called()
+
+    def test_distinguish_unpublished_data_from_a_broken_relay_or_schema(self):
+        day = '2026-12-14'
+        now = dt.datetime(2026, 12, 15, tzinfo=CST)
+        for failure, reason in [('denied', 'gateway_denied'), ('empty', 'no_observation'),
+                                ('bad-marker', None), ('bad-list', None), ('bad-scope', None)]:
+            session = session_for()
+            session.get.return_value.text = '<div class="home-header"><div class="card">数据来源于成都市城乡房产管理局</div></div>'
+            response = session.post.return_value
+            if failure == 'denied':
+                response.json.return_value['data'] = {'success': False, 'status': 400, 'message': '客户端未授权'}
+            elif failure == 'bad-marker':
+                response.headers.clear()
+            elif failure == 'bad-list':
+                response.json.return_value['data']['data'] = None
+            elif failure == 'bad-scope':
+                response.json.return_value['data']['data'] = [{'region_type': '中心城区'}]
+            with self.subTest(failure=failure), patch('core.chengdu_public.time.sleep'), \
+                 self.assertRaises(ChengduSourcesUnavailable) as err:
+                collect_chengdu(session, now, day)
+            self.assertEqual(missing_reason(err.exception.channels, day), reason)
+        channels = {'official': dict(status='ok', transport='vps_relay', date='2026-12-13'),
+                    'public_backup': dict(status='unavailable', reason='no_observation')}
+        self.assertEqual(missing_reason(channels, day), 'older_publication')
+        channels['public_backup'] = dict(status='ok', date=day)
+        self.assertIsNone(missing_reason(channels, day))
 
 
 if __name__ == '__main__':

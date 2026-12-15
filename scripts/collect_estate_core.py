@@ -8,7 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.macro_core_kv import MemoryKV
 from core.estate_core_sources import EstateKVArchive, EstateClient, parse_prices, parse_activity
-from core.chengdu_public import CITY_METRICS, chengdu_relay_config, gap_target, has_citywide_day
+from core.chengdu_public import (CITY_METRICS, ChengduSourcesUnavailable, chengdu_relay_config,
+                                gap_target, has_citywide_day)
 
 STATUS_GROUPS = {'nbs': ['realestate', 'estate_chengdu_price', 'estate_xian_price', 'estate_sales', 'estate_supply', 'estate_funding'],
                  'prices': ['realestate', 'estate_chengdu_price', 'estate_xian_price'],
@@ -18,8 +19,40 @@ STATUS_GROUPS = {'nbs': ['realestate', 'estate_chengdu_price', 'estate_xian_pric
 def collection_exit_code(report, manifest):
     """A preserved snapshot is an explicit degraded result, not an ingestion outage."""
     available = {row['group'] for row in manifest['series'] if row.get('latest')}
-    return int(any(info['error'] and (source in ('chengdu', 'prices') or any(group not in available for group in STATUS_GROUPS[source]))
-                   for source, info in report['sources'].items()))
+    gap = report.get('chengduGap', {})
+    if gap.get('status') == 'failed':
+        return 1
+    for source, info in report['sources'].items():
+        if not info['error'] or (source == 'chengdu' and gap.get('status') == 'missing'):
+            continue
+        if source in ('chengdu', 'prices') or any(group not in available for group in STATUS_GROUPS[source]):
+            return 1
+    return 0
+
+
+def missing_reason(channels, day):
+    """Only explicit source non-observations qualify; never infer from error text."""
+    official = channels.get('official', {})
+    if official.get('transport') != 'vps_relay':
+        return None
+    for channel in (official, channels.get('public_backup', {})):
+        if channel.get('status') == 'ok' and channel.get('date') and channel['date'] < day:
+            continue
+        if channel.get('status') != 'unavailable' or channel.get('reason') not in ('gateway_denied', 'no_observation'):
+            return None
+    return official.get('reason', 'older_publication')
+
+
+def note_missing(gap):
+    day = gap['date']
+    reason = {'gateway_denied': '官网业务接口拒绝授权', 'older_publication': '来源仅有早期日期',
+              'no_observation': '来源没有对应日期的记录'}[gap['reason']]
+    message = f"成都住宅成交 {day}：{reason}，未取得符合口径的当日数据。未补零、未签发当日回执。"
+    print('::notice title=Chengdu observation missing::' + message, flush=True)
+    for name, line in [('GITHUB_STEP_SUMMARY', message), ('GITHUB_OUTPUT', 'chengdu_missing=true')]:
+        if os.getenv(name):
+            with open(os.environ[name], 'a', encoding='utf-8') as stream:
+                print(line, file=stream)
 
 
 def check_gap_release(archive, releases, target):
@@ -79,7 +112,8 @@ def main():
             if has_citywide_day(archive, target):
                 print(f'Chengdu {target}: already archived; no extra source request.', flush=True)
             elif chengdu_relay_config() is None:
-                print('::warning title=Chengdu gap::Relay not configured; no direct request.')
+                report['chengduGap'] = {'date': target, 'status': 'failed', 'error': 'Relay not configured'}
+                print('::error title=Chengdu gap::Relay not configured; no direct request.')
             else:
                 gap = target
                 client.recovery_date = gap
@@ -89,6 +123,8 @@ def main():
     for source in sources:
         count, error, channels = 0, None, None
         checking_gap = bool(gap and source == 'chengdu')
+        nightly = source == 'chengdu' and bool(os.getenv('CHENGDU_NIGHTLY_SLOT'))
+        reason = None
         staging = False
         history = args.history or not any(s['group'] in status_groups[source] for s in archive.original['series'])
         try:
@@ -127,12 +163,18 @@ def main():
                 raise  # Storage/validation failures are not missing upstream observations.
             error = (type(exc).__name__ + ': ' + str(exc)[-145:])[:180]
             channels = getattr(exc, 'channels', None)
+            if (checking_gap or nightly) and isinstance(exc, ChengduSourcesUnavailable) and not count:
+                reason = missing_reason(channels, report['expectedDate'])
+        if nightly and not error:
+            reason = missing_reason(client.chengdu_channels, report['expectedDate'])
+        if reason:
+            report['chengduGap'] = {'date': report['expectedDate'], 'status': 'missing', 'reason': reason}
         if checking_gap and error:
-            # Do not replace the last verified source status or fail national
-            # collection when an optional check has no dated observation.
-            report['chengduGap'] = {'date': gap, 'status': 'missing', 'error': error, 'channels': channels}
+            # Never change the last source health for an optional gap lookup.
+            if not reason:
+                report['chengduGap'] = {'date': gap, 'status': 'failed'}
+            report['chengduGap'].update(error=error, channels=channels)
             print(json.dumps(report['chengduGap'], ensure_ascii=False), flush=True)
-            print(f'::warning title=Chengdu gap::{gap} remains missing; no substitute stored.')
             continue
         for group in status_groups[source]:
             archive.source_status(group, error)
@@ -148,7 +190,7 @@ def main():
             state['status'] = 'fallback' if client.chengdu_channels.get('public_backup', {}).get('status') == 'ok' else 'ok'
             report['sources'][source].update(status=state['status'], channels=state['channels'])
         print(json.dumps({source: report['sources'][source]}, ensure_ascii=False), flush=True)
-        if error and os.getenv('GITHUB_ACTIONS') == 'true':
+        if error and not reason and os.getenv('GITHUB_ACTIONS') == 'true':
             print(f'::warning title=Estate source retained::{source}: {error}')
     # A failed one-off lookup must not change even the current source health.
     if recovery and report['sources']['chengdu']['error']:
@@ -162,7 +204,7 @@ def main():
         verify_kv(kv, records, verified_day)
         report['chengduGap'] = {'date': verified_day, 'status': 'verified', 'quality': records[0]['quality']}
         print(f'Chengdu {verified_day}: recovered and verified in KV.', flush=True)
-    report['degraded'] = (report.get('chengduGap', {}).get('status') == 'missing'
+    report['degraded'] = (report.get('chengduGap', {}).get('status') in ('missing', 'failed')
                           or any(info['error'] for info in report['sources'].values()))
     report['coverage'] = []
     for meta in archive.manifest['series']:
@@ -176,9 +218,9 @@ def main():
         Path(args.output).parent.mkdir(parents=True, exist_ok=True)
         Path(args.output).write_text(json.dumps({'report': report, 'manifest': archive.manifest,
             'shards': archive.shards}, ensure_ascii=False, indent=2), encoding='utf-8')
+    if report.get('chengduGap', {}).get('status') == 'missing':
+        note_missing(report['chengduGap'])
     print(json.dumps(report, ensure_ascii=False), flush=True)
-    # Healthy KV publication with retained source data is not a failed pipeline.
-    # Both Chengdu channels failing must alert, even with an older snapshot.
     return collection_exit_code(report, archive.manifest)
 
 

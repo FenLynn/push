@@ -38,7 +38,10 @@ def gap_target(slot, now=None):
     delay = now - planned
     if not dt.timedelta(0) <= delay < dt.timedelta(minutes=75):
         return None
-    offset = {dt.time(7): 1, dt.time(12, 30): 1, dt.time(20): 0}.get(planned.time())
+    # The scheduler ticks at :15 seconds. Match the Beijing minute, but
+    # measure the freshness window from the original, unrounded instant.
+    minute = planned.time().replace(second=0, microsecond=0)
+    offset = {dt.time(7): 1, dt.time(12, 30): 1, dt.time(20): 0}.get(minute)
     if offset is None:
         return None
     return (planned.date() - dt.timedelta(days=offset)).isoformat()
@@ -93,7 +96,15 @@ class ChengduSourcesUnavailable(ValueError):
             f'{key}: {value["error"]}' for key, value in channels.items()))
 
 
-class ChengduBackupNotReady(ValueError):
+class ChengduNoObservation(ValueError):
+    """A valid response explicitly lacks a usable observation for this date."""
+
+
+class ChengduGatewayDenied(ChengduNoObservation):
+    """Business denial in the official JSON, never an HTTP/relay failure."""
+
+
+class ChengduBackupNotReady(ChengduNoObservation):
     """The public SSR shell loaded but did not publish an observation."""
 
 
@@ -112,7 +123,7 @@ def _check_gateway(payload):
         code = str(layer.get('status') or layer.get('code') or '')
         message = str(layer.get('message') or layer.get('msg') or '')
         if code in ('401', '403') or re.search('未授权|无权限|拒绝访问|未登录|鉴权|unauthori[sz]ed|forbidden', message, re.I):
-            raise ValueError('Chengdu gateway denied client authorization')
+            raise ChengduGatewayDenied('Chengdu gateway denied client authorization')
         if code in ('408','429','500','502','503','504') or re.search('超时|繁忙|稍后再试|timeout', message, re.I):
             raise ChengduTransient('Chengdu gateway temporarily unavailable')
         raise ValueError('Chengdu public gateway did not confirm success')
@@ -156,16 +167,18 @@ def fetch_chengdu(session, date=None):
 
 
 def parse_chengdu(rows, expected_date=None):
+    if rows == []:
+        raise ChengduNoObservation('Chengdu official daily list is empty')
     city = [r for r in rows if r.get('region_type') == '全市']
     if len(city) != 1:
         raise ValueError('Chengdu explicit citywide row missing/ambiguous')
     city = city[0]
     date = str(city.get('dated') or '')[:10]
     dt.date.fromisoformat(date)  # Never stamp an undated response with today's date.
-    if expected_date is not None and date != dt.date.fromisoformat(expected_date).isoformat():
-        raise ValueError(f'Chengdu historical date mismatch: requested {expected_date}, returned {date}')
     if date > dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date().isoformat():
         raise ValueError('Chengdu observation is in the future')
+    if expected_date is not None and date != dt.date.fromisoformat(expected_date).isoformat():
+        raise ChengduNoObservation(f'Chengdu historical date mismatch: requested {expected_date}, returned {date}')
     return _residential_records(city, date), date
 
 
@@ -331,7 +344,7 @@ def collect_chengdu(session, now=None, target_date=None):
             'source': '成都市住建公开日成交（全市住宅）', 'records': records, 'publishedDate': None, 'publishedAt': None})
         channels['official'] = {'status': 'ok', 'date': date}
     except (requests.RequestException, ValueError, TypeError) as exc:
-        channels['official'] = {'status': 'unavailable', 'error': type(exc).__name__ + ': ' + str(exc)[-140:]}
+        channels['official'] = _unavailable(exc)
     channels['official']['transport'] = 'vps_relay' if (
         os.getenv('CHENGDU_RELAY_BASE_URL', '').strip() or os.getenv('CHENGDU_RELAY_SECRET', '').strip()
     ) else 'direct'
@@ -345,11 +358,18 @@ def collect_chengdu(session, now=None, target_date=None):
                 return parse_public_backup(response.text, now)
             backup = _bounded(read_backup, retry_unpopulated=True)
             if target_date and backup['publishedDate'] != target_date:
-                raise ValueError('Backup cutoff does not match recovery date')
+                raise ChengduNoObservation('Backup cutoff does not match recovery date')
             releases.append(backup)
             channels['public_backup'] = {'status': 'ok', 'date': backup['publishedDate'], 'observedAt': backup['publishedAt']}
         except (requests.RequestException, ValueError, TypeError) as exc:
-            channels['public_backup'] = {'status': 'unavailable', 'error': type(exc).__name__ + ': ' + str(exc)[-140:]}
+            channels['public_backup'] = _unavailable(exc)
     if not releases:
         raise ChengduSourcesUnavailable(channels)
     return releases, channels
+
+
+def _unavailable(exc):
+    result = {'status': 'unavailable', 'error': type(exc).__name__ + ': ' + str(exc)[-140:]}
+    if isinstance(exc, ChengduNoObservation):
+        result['reason'] = 'gateway_denied' if isinstance(exc, ChengduGatewayDenied) else 'no_observation'
+    return result

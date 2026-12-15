@@ -99,6 +99,7 @@ jobs:
         if: steps.nightly.outputs.needed == 'true' && github.event_name == 'workflow_dispatch' && (inputs.verify_relay || inputs.recovery_date || inputs.nightly_slot)
         run: python scripts/verify_chengdu_relay.py --guards-only
       - name: Official releases and optional Chengdu gap check in one KV publication
+        id: writer
         if: steps.nightly.outputs.needed == 'true'
         env:
           HISTORY: ${{ inputs.history && '--history' || '' }}
@@ -116,13 +117,13 @@ jobs:
             python scripts/collect_estate_core.py --source "$SOURCE" $HISTORY $SKIP_CHENGDU
           fi
       - name: Verify official source and dates in published KV
-        if: steps.nightly.outputs.needed == 'true' && (inputs.nightly_slot || inputs.verify_relay || inputs.recovery_date)
+        if: steps.nightly.outputs.needed == 'true' && steps.writer.outputs.chengdu_missing != 'true' && (inputs.nightly_slot || inputs.verify_relay || inputs.recovery_date)
         run: python scripts/verify_chengdu_relay.py --check-kv --expected-audit "$RUNNER_TEMP/chengdu-acceptance.json"
       - name: Verify every published price observation and its actual history range
         if: steps.nightly.outputs.needed == 'true' && inputs.source == 'prices'
         run: python scripts/verify_estate_prices.py --expected-audit "$RUNNER_TEMP/estate-price-acceptance.json"
       - name: Record evening completion only after exact KV readback
-        if: steps.nightly.outputs.needed == 'true' && inputs.nightly_slot
+        if: steps.nightly.outputs.needed == 'true' && steps.writer.outputs.chengdu_missing != 'true' && inputs.nightly_slot
         run: python scripts/chengdu_nightly_slot.py --complete "$RUNNER_TEMP/chengdu-acceptance.json"
       # Once daily, within the existing serialized writer. No extra cron/VPS route.
       - name: Incremental Chengdu residential land after the late evening check
