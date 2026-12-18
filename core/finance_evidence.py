@@ -147,6 +147,10 @@ def verified_write(kv, key, value):
 def restore(kv, key):
     """Resolve a legacy pointer from V2 in memory without recreating a V1 key."""
     require(key.startswith(TARGETS), 'Outside evidence scope')
+    from core.finance_provenance import KEY as provenance_key
+    if get(kv,provenance_key) is not None:
+        from core.finance_cutover import recover
+        return packed(recover(kv,key))
     index = get(kv, INDEX)
     if index is not None:
         for _, name, batch in partitions(decode_index(index)):
@@ -333,6 +337,8 @@ def reserve(kv, day, wave):
 
 def run(kv, mode):
     require(mode in ('audit','start','resume'),'Unknown migration mode')
+    if getattr(kv,'finance_remote',False):
+        require(mode=='audit','Four production waves are closed; no restart permitted')
     day = utcday()
     if mode != 'audit':
         check_window(day)
