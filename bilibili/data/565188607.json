@@ -5,9 +5,18 @@
   "authorName": "痒痒看世界",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1797942346629,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/51056476040",
+  "fetchedAt": 1797985523034,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/51207565239",
   "items": [
+    {
+      "cover": "https://i2.hdslb.com/bfs/archive/d9d16e1222e6fb0a89d04bbbe173e7e550e82bba.jpg",
+      "kind": "video",
+      "id": "BV1o2UyzbE9o",
+      "name": "甘孜康定，这里是川藏门户，也是情歌的故乡！",
+      "published": 1797950081,
+      "ownerUid": "565188607",
+      "exclusive": false
+    },
     {
       "cover": "https://i0.hdslb.com/bfs/archive/1dec0bb82bce3ba612df03ce3c78377b1c111f6b.jpg",
       "kind": "video",
