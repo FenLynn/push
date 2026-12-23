@@ -5,9 +5,18 @@
   "authorName": "有思独行",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1797985460766,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/51207565239",
+  "fetchedAt": 1798028667802,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/51331292845",
   "items": [
+    {
+      "cover": "https://i2.hdslb.com/bfs/archive/03dbe9e7f2a6d421b4a4810b4bab93a8ab0a1a4a.jpg",
+      "kind": "video",
+      "id": "BV1vvUmzeEME",
+      "name": "一个人坐13个小时的绿皮火车抵达襄阳，碰见了意外之外的雪，为这段旅程开了个好头",
+      "published": 1797998400,
+      "ownerUid": "411491748",
+      "exclusive": false
+    },
     {
       "cover": "https://i2.hdslb.com/bfs/archive/66e28a05c6541ec9e987d7fcf4a916976351be04.jpg",
       "kind": "video",
