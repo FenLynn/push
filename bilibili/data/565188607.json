@@ -5,9 +5,18 @@
   "authorName": "痒痒看世界",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1798115129731,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/51584216361",
+  "fetchedAt": 1798158342685,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/51693427632",
   "items": [
+    {
+      "cover": "https://i2.hdslb.com/bfs/archive/c9de1470cc14bee94b87fb0417c0dc386e02bc31.jpg",
+      "kind": "video",
+      "id": "BV1JfS4zHE6r",
+      "name": "东非大裂谷的明珠阿瓦萨，是埃塞俄比亚的露天动物园！",
+      "published": 1798127169,
+      "ownerUid": "565188607",
+      "exclusive": false
+    },
     {
       "cover": "https://i1.hdslb.com/bfs/archive/91f9a45177a9281ab8b6d5b107cedb6bfe295514.jpg",
       "kind": "video",
