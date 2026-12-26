@@ -5,9 +5,18 @@
   "authorName": "有思独行",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1798244651044,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/51870334242",
+  "fetchedAt": 1798287860608,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/51947169955",
   "items": [
+    {
+      "cover": "https://i1.hdslb.com/bfs/archive/532daa28f80fa514b11550976cb8da054bb829b8.jpg",
+      "kind": "video",
+      "id": "BV1BcSjznEKE",
+      "name": "一个人坐公交去古隆中景区，探访诸葛亮躬耕隐居、刘备三顾茅庐之地，在雪景的加持下，别添一番诗意",
+      "published": 1798271187,
+      "ownerUid": "411491748",
+      "exclusive": false
+    },
     {
       "cover": "https://i2.hdslb.com/bfs/archive/03dbe9e7f2a6d421b4a4810b4bab93a8ab0a1a4a.jpg",
       "kind": "video",
