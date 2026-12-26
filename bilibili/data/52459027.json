@@ -5,9 +5,18 @@
   "authorName": "六水漫游",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1798244740629,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/51870334242",
+  "fetchedAt": 1798287916967,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/51947169955",
   "items": [
+    {
+      "cover": "https://i1.hdslb.com/bfs/archive/95c3cfa548e745351cbb79254fecc5ff593d2da8.jpg",
+      "kind": "video",
+      "id": "BV1nfS7z8ENb",
+      "name": "云南最快乐的边境小城！通宵赶集、全村玩音乐、世界遗产三连上头",
+      "published": 1798282909,
+      "ownerUid": "52459027",
+      "exclusive": false
+    },
     {
       "cover": "https://i2.hdslb.com/bfs/archive/d5357828b06ce261ae0506f2a111a7431f326556.jpg",
       "kind": "video",
