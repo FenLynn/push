@@ -5,9 +5,18 @@
   "authorName": "有思独行",
   "source": "github-actions-grpc",
   "authMode": "anonymous",
-  "fetchedAt": 1798590273695,
-  "verificationRun": "https://github.com/FenLynn/push/actions/runs/52645253490",
+  "fetchedAt": 1798633466734,
+  "verificationRun": "https://github.com/FenLynn/push/actions/runs/52749179786",
   "items": [
+    {
+      "cover": "https://i0.hdslb.com/bfs/archive/8224ba4356efacd4b521459651b5032af87f4ff2.jpg",
+      "kind": "video",
+      "id": "BV1UN2yz6Ejd",
+      "name": "由于失误没赶上火车，在襄阳又多待一天，吃到了分量很大的牛骨面，喝到了超好喝的黄酒",
+      "published": 1798624126,
+      "ownerUid": "411491748",
+      "exclusive": false
+    },
     {
       "cover": "https://i1.hdslb.com/bfs/archive/532daa28f80fa514b11550976cb8da054bb829b8.jpg",
       "kind": "video",
