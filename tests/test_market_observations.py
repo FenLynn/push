@@ -110,6 +110,15 @@ class MarketObservationsTests(unittest.TestCase):
         h = parse_repo_history('2026-12-02,,,,,,1.1,1.2,1.3\n', 'https://www.chinamoney.com.cn/history')
         self.assertEqual(h['records'][1]['value'], 1.2)
 
+    def test_repo_chart_never_confirms_unfinished_day(self):
+        import datetime as dt
+        from core.market_observation_sources import MarketObservationClient
+        today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date().isoformat()
+        client = MarketObservationClient()
+        client.get = lambda url: f'2023-10-20,,,,,,1.1,,1.3\n{today},,,,,,1.3,1.4,1.5\n'
+        history = next(client.collect('reporates'))
+        self.assertEqual([(r['date'], r['metric']) for r in history['records']], [('2023-10-20', 'dr001')])
+
     def test_sofr_not_unaudited_other_rate(self):
         r = parse_sofr({'refRates': [{'type': 'SOFR', 'effectiveDate': '2026-12-01', 'percentRate': 4, 'volumeInBillions': 10},
                                    {'type': 'OTHER', 'effectiveDate': '2026-12-01', 'percentRate': 999}]}, 'https://markets.newyorkfed.org/test')

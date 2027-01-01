@@ -21,6 +21,46 @@ class SingleArchiveTests(unittest.TestCase):
     def load(self):
         return Book.load(self.kv,'market')
 
+    def test_repo_daily_confirmation_wins_over_replayed_quotes_even_at_same_value(self):
+        from core.macro_core_kv import MacroKVArchive
+        from core.market_observation_sources import parse_repo, parse_repo_history
+        kv = MemoryKV()
+        kv.finance_remote = True
+        kv.values[SWITCH] = packed({'format': FORMAT})
+        book = Book('market')
+        book.meta['core'] = dict(version=1, storage='kv', series={}, documents={}, sources={})
+        book.meta['funding'] = dict(version=1, series={}, generatedAt='2026-12-01')
+        book.publish(kv, bootstrap=True)
+        def quote(time, value):
+            return parse_repo({'data': {'showDateCN': '2026-12-03 ' + time}, 'records': [
+                dict(date='26-12-03', productCode=code, weightedRate=str(value))
+                for code in ('DR001', 'DR007')]}, 'https://www.chinamoney.com.cn/prr-md.json')
+        def daily(value):
+            return parse_repo_history(f'2026-12-03,,,,,,{value},{value},1.3\n',
+                                      'https://www.chinamoney.com.cn/prr-chrt.csv')
+        def run(day, *releases):
+            kv.writes.clear()
+            archive = MacroKVArchive(kv, f'2026-12-0{day}T12:00:00+00:00')
+            for release in releases:
+                archive.ingest(release)
+            archive.source_status('reporates')
+            archive.publish()
+            saved = Book.load(kv, 'market')
+            return [saved.rows[CORE+'reporates.'+metric]['2026-12-03'] for metric in ('dr001', 'dr007')]
+        for point in run(3, quote('12:30', 1.2), quote('10:30', 1.1)):
+            self.assertEqual(point['observationStatus'], 'intraday')
+            self.assertEqual(point['value'], 1.2)
+        for point in run(4, daily(1.2), quote('16:00', 1.3)):
+            self.assertNotIn('observationStatus', point)
+            self.assertTrue(point['sourceUrl'].endswith('prr-chrt.csv'))
+            self.assertIn('日度加权利率', point['sourceName'])
+            self.assertFalse(point.get('revisions'))
+        for point in run(5, daily(1.4), quote('16:00', 1.3)):
+            self.assertEqual(point['value'], 1.4)
+            self.assertEqual([r['value'] for r in point['revisions']], [1.2])
+        run(6, daily(1.4), quote('16:00', 1.3))
+        self.assertEqual(kv.writes, [])
+
     def test_real_writer_repeated_payload_then_a_b_a(self):
         from core.macro_core_kv import MacroKVArchive
         kv=MemoryKV()

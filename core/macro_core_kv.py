@@ -112,6 +112,15 @@ class MacroKVArchive:
         return self.shards[part]
 
     def should_replace(self, old, record, release):
+        if old and release['group'] == 'reporates' and record['metric'] in ('dr001', 'dr007'):
+            # The quote endpoint can repeat the previous trading day's last
+            # observation after the daily weighted rate has already arrived.
+            incoming_live = record.get('observationStatus') == 'intraday'
+            current_live = old.get('observationStatus') == 'intraday'
+            if incoming_live != current_live:
+                return not incoming_live
+            if incoming_live and old.get('observedAt') and record.get('observedAt'):
+                return dt.datetime.fromisoformat(record['observedAt']) >= dt.datetime.fromisoformat(old['observedAt'])
         published = record.get('publishedAt') or record.get('publishedDate') or release.get('publishedAt') or release.get('publishedDate') or ''
         return not old or (old.get('publishedAt') or old.get('publishedDate') or '') <= published
 

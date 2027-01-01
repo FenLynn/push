@@ -263,6 +263,7 @@ def parse_food(data, url):
 
 
 def parse_repo(data, url):
+    source = '中国外汇交易中心（截至来源时点，非全天最终值）'
     stamp = data.get('data', {}).get('showDateCN', '')
     observed = dt.datetime.strptime(stamp, '%Y-%m-%d %H:%M').replace(tzinfo=dt.timezone(dt.timedelta(hours=8)))
     records = []
@@ -273,20 +274,20 @@ def parse_repo(data, url):
             if date != observed.date():
                 raise ValueError('Repo observation timestamp mismatch')
             records.append({**row(code.lower(), code + '加权利率', value, date.isoformat(), '%', 'daily'),
-                            'observedAt': observed.isoformat(), 'observationStatus': 'intraday'})
-    return release('reporates', url, json.dumps(data, ensure_ascii=False, sort_keys=True), records,
-                   '中国外汇交易中心（截至来源时点，非全天最终值）')
+                            'observedAt': observed.isoformat(), 'observationStatus': 'intraday', 'sourceName': source})
+    return release('reporates', url, json.dumps(data, ensure_ascii=False, sort_keys=True), records, source)
 
 
 def parse_repo_history(text, url):
+    source = '中国外汇交易中心（日度加权利率）'
     records = []
     for c in csv.reader(io.StringIO(text)):
         if len(c) < 9 or not re.fullmatch(r'20\d{2}-\d{2}-\d{2}', c[0]):
             continue
         for metric, label, pos in [('dr001', 'DR001加权利率', 6), ('dr007', 'DR007加权利率', 7)]:
             if (value := number(c[pos])) is not None:
-                records.append(row(metric, label, value, c[0], '%', 'daily'))
-    return release('reporates', url, text, records, '中国外汇交易中心（日度加权利率）')
+                records.append({**row(metric, label, value, c[0], '%', 'daily'), 'sourceName': source})
+    return release('reporates', url, text, records, source)
 
 
 def parse_real_yields(text, url):
@@ -407,7 +408,13 @@ class MarketObservationClient(OfficialMacroClient):
             yield parse_food(json.loads(self.get(url)), url)
         elif group == 'reporates':
             url = 'https://www.chinamoney.com.cn/r/cms/www/chinamoney/data/currency/prr-chrt.csv'
-            yield parse_repo_history(self.get(url), url)
+            # Treat today's rolling quote as provisional, even if the chart
+            # has already gained a row. The next day's history confirms it.
+            today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date().isoformat()
+            history = parse_repo_history(self.get(url), url)
+            history['records'] = [r for r in history['records'] if r['date'] < today]
+            if history['records']:
+                yield history
             url = 'https://www.chinamoney.com.cn/r/cms/www/chinamoney/data/currency/prr-md.json'
             yield parse_repo(json.loads(self.get(url)), url)
         elif group == 'energyphysical':
