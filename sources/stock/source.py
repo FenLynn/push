@@ -166,7 +166,9 @@ class StockSource(BaseSource):
         now = datetime.now(ZoneInfo('Asia/Shanghai'))
         session = 'midday' if 11 <= now.hour < 14 else 'close' if now.hour >= 14 else 'manual'
         result = export_dashboard_snapshot('stock', {
-            'tradeDate': now.strftime('%Y-%m-%d'),
+            # The spot feed has time-of-day only. Keep the acquisition session
+            # for diagnostics but never claim its calendar day is a trade date.
+            'tradeDate': '',
             'session': session,
             'breadth': {
                 'avgChange': round(avg_change, 2),

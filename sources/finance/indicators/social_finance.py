@@ -52,7 +52,7 @@ class SocialFinanceIndicator(BaseIndicator):
         loan_match = re.search(
             r"对实体经济发放的人民币贷款增加\s*([0-9.]+)\s*(万亿元|亿元)", section
         )
-        if not total_match or not loan_match:
+        if not total_match or not loan_match or (month != 1 and '累计' not in total_match[0]):
             return None
         return {
             "year": int(year_match.group(1)),
@@ -74,14 +74,13 @@ class SocialFinanceIndicator(BaseIndicator):
         frame["date"] = pd.to_datetime(
             frame["year"].astype(str) + "-" + frame["month"].astype(str).str.zfill(2) + "-01"
         ) + pd.offsets.MonthEnd(0)
-        same_year = frame["year"].eq(frame["year"].shift())
-        frame["social_finance_increment"] = frame["social_finance_cumulative"].diff().where(
-            same_year, frame["social_finance_cumulative"]
-        )
-        frame["rmb_loan_increment"] = frame["rmb_loan_cumulative"].diff().where(
-            same_year, frame["rmb_loan_cumulative"]
-        )
-        return frame[["date", "social_finance_increment", "rmb_loan_increment"]]
+        adjacent = frame["year"].eq(frame["year"].shift()) & frame["month"].diff().eq(1)
+        for key in ("social_finance", "rmb_loan"):
+            ytd = frame[key + "_cumulative"]
+            frame[key + "_increment"] = ytd.diff().where(adjacent).mask(frame["month"].eq(1), ytd)
+        return frame[["date", "social_finance_increment", "rmb_loan_increment"]].dropna(
+            subset=["social_finance_increment"]
+        ).reset_index(drop=True)
 
     @classmethod
     def _fetch_pbc_latest_months(cls) -> pd.DataFrame:
@@ -153,7 +152,8 @@ class SocialFinanceIndicator(BaseIndicator):
 
     def plot(self, df: pd.DataFrame) -> str:
         frame = df.sort_values("date").copy()
-        prior_year = frame["social_finance_increment"].shift(12)
+        months = frame["date"].dt.to_period("M")
+        prior_year = (months - 12).map(frame.set_index(months)["social_finance_increment"])
         frame["social_finance_yoy"] = (
             (frame["social_finance_increment"] / prior_year - 1) * 100
         ).where(prior_year > 0)

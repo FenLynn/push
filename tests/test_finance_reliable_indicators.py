@@ -41,9 +41,17 @@ def test_social_finance_parses_pbc_cumulative_reports_and_derives_real_months():
     ]
     monthly = SocialFinanceIndicator._monthly_from_cumulative(rows)
 
-    assert monthly["date"].dt.strftime("%Y-%m-%d").tolist() == ["2026-05-31", "2026-06-30"]
-    assert monthly["social_finance_increment"].tolist() == [174800, 33600]
-    assert monthly["rmb_loan_increment"].tolist() == [90000, 17600]
+    # May is YTD, not the May increment: April is missing.
+    assert monthly["date"].dt.strftime("%Y-%m-%d").tolist() == ["2026-06-30"]
+    assert monthly["social_finance_increment"].tolist() == [33600]
+    assert monthly["rmb_loan_increment"].tolist() == [17600]
+
+
+def test_social_finance_skips_holes_and_resets_only_in_january():
+    rows = [dict(year=y, month=m, social_finance_cumulative=n, rmb_loan_cumulative=n)
+            for y, m, n in [(2024, 12, 550), (2025, 1, 100), (2025, 3, 200), (2025, 4, 160), (2026, 2, 120)]]
+    monthly = SocialFinanceIndicator._monthly_from_cumulative(rows)
+    assert monthly["social_finance_increment"].tolist() == [100, -40]
 
 
 def test_social_finance_official_rows_override_stale_akshare_months(monkeypatch):

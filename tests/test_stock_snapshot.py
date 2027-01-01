@@ -32,6 +32,7 @@ class StockSnapshotTests(unittest.TestCase):
         export_snapshot.assert_called_once()
         module_name, payload = export_snapshot.call_args.args
         self.assertEqual(module_name, 'stock')
+        self.assertEqual(payload['tradeDate'], '')
         self.assertEqual(payload['breadth']['avgChange'], 1.23)
         self.assertEqual(payload['breadth']['medianChange'], -0.46)
         self.assertEqual(payload['breadth']['sampleSize'], 1187)

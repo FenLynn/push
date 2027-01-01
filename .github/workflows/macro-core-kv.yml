@@ -11,6 +11,10 @@ on:
       - core/long_market_history.py
       - core/market_native_recovery.py
       - scripts/collect_market_native.py
+      - scripts/collect_credit_spread.py
+      - scripts/collect_stock_breadth.py
+      - tests/test_stock_breadth.py
+      - tests/test_credit_spread.py
       - scripts/collect_macro_core.py
       - scripts/backfill_macro_history.py
       - scripts/audit_macro_history.py
@@ -82,6 +86,8 @@ jobs:
       - run: python -m unittest discover -s tests -p test_finance_workflow_isolation.py
       - run: python -m unittest discover -s tests -p test_valuation_kv.py
       - run: python -m unittest discover -s tests -p test_finance_single.py
+      - run: python -m unittest discover -s tests -p test_stock_breadth.py
+      - run: python -m unittest discover -s tests -p test_credit_spread.py
       - name: Reconcile one day of original index closes
         if: inputs.close_date
         env:
@@ -92,6 +98,19 @@ jobs:
         continue-on-error: true
         if: "!inputs.close_date && (inputs.source || 'all') == 'all'"
         run: python scripts/collect_funding.py
+      # Reuse the full-finance writer lock. The scripts skip the morning and noon slots.
+      - name: Official three-year credit spread (KV)
+        id: credit
+        continue-on-error: true
+        timeout-minutes: 3
+        if: "!inputs.close_date && !inputs.backfill && (inputs.source || 'all') == 'all'"
+        run: python scripts/collect_credit_spread.py
+      - name: Confirm Shanghai and Shenzhen close before recording breadth (KV)
+        id: breadth
+        continue-on-error: true
+        timeout-minutes: 6
+        if: "!inputs.close_date && !inputs.backfill && (inputs.source || 'all') == 'all'"
+        run: python scripts/collect_stock_breadth.py
       - name: Compact native daily valuations and bounded recent increments (KV only)
         id: valuations
         continue-on-error: true
@@ -144,6 +163,7 @@ jobs:
           (steps.valuations.outcome == 'failure' || steps.pig.outcome == 'failure' ||
            steps.remaining.outcome == 'failure' || steps.native.outcome == 'failure' ||
            steps.history.outcome == 'failure' || steps.funding.outcome == 'failure' ||
+           steps.credit.outcome == 'failure' || steps.breadth.outcome == 'failure' ||
            steps.official.outcome == 'failure')
         run: |
           echo '::error::One or more collectors failed; healthy sources still ran and coverage reports were uploaded. See the failed source step and retained-data report.'
